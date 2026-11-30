@@ -2,7 +2,7 @@
 name = "comfyui-elevenlabs-pro"
 description = "Full-featured ElevenLabs integration for ComfyUI - TTS, STS, SFX, Music, Voice Cloning / Design / Remix, STT, Forced Alignment, Dialogue + audio utilities"
 version = "2.4.0"
-license = "MIT"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "requests",
