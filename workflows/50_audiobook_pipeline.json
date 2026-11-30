@@ -84,7 +84,7 @@
       ],
       "size": [
         320,
-        620
+        644
       ],
       "flags": {},
       "order": 3,
@@ -147,7 +147,8 @@
         false,
         true,
         "",
-        false
+        false,
+        -1.0
       ]
     },
     {
@@ -155,11 +156,11 @@
       "type": "ElevenLabsPro_TTS",
       "pos": [
         460,
-        730
+        754
       ],
       "size": [
         320,
-        620
+        644
       ],
       "flags": {},
       "order": 4,
@@ -222,7 +223,8 @@
         false,
         true,
         "",
-        false
+        false,
+        -1.0
       ]
     },
     {
@@ -230,11 +232,11 @@
       "type": "ElevenLabsPro_TTS",
       "pos": [
         460,
-        1400
+        1448
       ],
       "size": [
         320,
-        620
+        644
       ],
       "flags": {},
       "order": 5,
@@ -297,7 +299,8 @@
         false,
         true,
         "",
-        false
+        false,
+        -1.0
       ]
     },
     {
@@ -305,11 +308,11 @@
       "type": "ElevenLabsPro_TTS",
       "pos": [
         460,
-        2070
+        2142
       ],
       "size": [
         320,
-        620
+        644
       ],
       "flags": {},
       "order": 6,
@@ -372,7 +375,8 @@
         false,
         true,
         "",
-        false
+        false,
+        -1.0
       ]
     },
     {
@@ -662,7 +666,7 @@
         435,
         -9,
         370,
-        2724
+        2820
       ],
       "color": "#3F789E",
       "font_size": 24,

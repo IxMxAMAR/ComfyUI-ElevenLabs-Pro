@@ -46,7 +46,7 @@
       ],
       "size": [
         320,
-        688
+        712
       ],
       "flags": {},
       "order": 2,
@@ -78,7 +78,7 @@
       "widgets_values": [
         "",
         "Upbeat podcast intro jingle, modern, 8 seconds, energetic, no vocals",
-        "music_v1",
+        "music_v2_5",
         8.0,
         0,
         "randomize",
@@ -87,12 +87,13 @@
         false,
         false,
         "",
-        "mp3_44100_192",
+        "auto",
         "",
         1.0,
         false,
         "default",
-        ""
+        "",
+        true
       ]
     },
     {
@@ -100,11 +101,11 @@
       "type": "ElevenLabsPro_Dialogue",
       "pos": [
         460,
-        842
+        866
       ],
       "size": [
         320,
-        1632
+        1656
       ],
       "flags": {},
       "order": 3,
@@ -166,7 +167,8 @@
         "",
         "",
         false,
-        ""
+        "",
+        -1.0
       ]
     },
     {
@@ -174,11 +176,11 @@
       "type": "ElevenLabsPro_SFX",
       "pos": [
         460,
-        2568
+        2616
       ],
       "size": [
         320,
-        360
+        384
       ],
       "flags": {},
       "order": 4,
@@ -210,14 +212,15 @@
       "widgets_values": [
         "",
         "A short whoosh transition sound effect, professional, clean",
-        "eleven_text_to_sound_v2",
+        "eleven_text_to_sound_v3",
         1.5,
         0.3,
         false,
         "mp3_44100_192",
         0,
         "randomize",
-        false
+        false,
+        true
       ]
     },
     {
@@ -400,7 +403,7 @@
         435,
         -9,
         370,
-        782
+        806
       ],
       "color": "#3F789E",
       "font_size": 24,
@@ -410,9 +413,9 @@
       "title": "Dialogue",
       "bounding": [
         435,
-        773,
+        797,
         370,
-        1726
+        1750
       ],
       "color": "#3F789E",
       "font_size": 24,
@@ -422,9 +425,9 @@
       "title": "Transition",
       "bounding": [
         435,
-        2499,
+        2547,
         370,
-        454
+        478
       ],
       "color": "#3F789E",
       "font_size": 24,

@@ -48,7 +48,7 @@
       ],
       "size": [
         320,
-        360
+        384
       ],
       "flags": {},
       "order": 2,
@@ -80,14 +80,15 @@
       "widgets_values": [
         "",
         "A thunderous explosion with debris and smoke, cinematic, deep bass boom",
-        "eleven_text_to_sound_v2",
+        "eleven_text_to_sound_v3",
         4.0,
         0.5,
         false,
         "mp3_44100_192",
         0,
         "randomize",
-        false
+        false,
+        true
       ]
     },
     {
@@ -134,11 +135,11 @@
       "type": "ElevenLabsPro_SFX",
       "pos": [
         460,
-        832
+        880
       ],
       "size": [
         320,
-        360
+        384
       ],
       "flags": {},
       "order": 4,
@@ -170,14 +171,15 @@
       "widgets_values": [
         "",
         "A gentle forest ambience with birdsong, wind through leaves, distant stream",
-        "eleven_text_to_sound_v2",
+        "eleven_text_to_sound_v3",
         8.0,
         0.3,
         false,
         "mp3_44100_192",
         0,
         "randomize",
-        false
+        false,
+        true
       ]
     },
     {
@@ -185,7 +187,7 @@
       "type": "ElevenLabsPro_SaveAudio",
       "pos": [
         860,
-        608
+        632
       ],
       "size": [
         320,
@@ -224,11 +226,11 @@
       "type": "ElevenLabsPro_SFX",
       "pos": [
         460,
-        1828
+        1948
       ],
       "size": [
         320,
-        360
+        384
       ],
       "flags": {},
       "order": 6,
@@ -260,14 +262,15 @@
       "widgets_values": [
         "",
         "Futuristic laser gun fire, high-pitched zap with echo, sci-fi",
-        "eleven_text_to_sound_v2",
+        "eleven_text_to_sound_v3",
         2.0,
         0.6,
         false,
         "mp3_44100_192",
         0,
         "randomize",
-        false
+        false,
+        true
       ]
     },
     {
@@ -275,7 +278,7 @@
       "type": "ElevenLabsPro_SaveAudio",
       "pos": [
         860,
-        1380
+        1452
       ],
       "size": [
         320,
@@ -314,11 +317,11 @@
       "type": "ElevenLabsPro_SFX",
       "pos": [
         460,
-        3048
+        3264
       ],
       "size": [
         320,
-        360
+        384
       ],
       "flags": {},
       "order": 8,
@@ -350,14 +353,15 @@
       "widgets_values": [
         "",
         "Medieval sword clash with metallic ring, shield impact, battle tension",
-        "eleven_text_to_sound_v2",
+        "eleven_text_to_sound_v3",
         3.0,
         0.5,
         false,
         "mp3_44100_192",
         0,
         "randomize",
-        false
+        false,
+        true
       ]
     },
     {
@@ -365,7 +369,7 @@
       "type": "ElevenLabsPro_SaveAudio",
       "pos": [
         860,
-        2376
+        2520
       ],
       "size": [
         320,
@@ -404,11 +408,11 @@
       "type": "ElevenLabsPro_SFX",
       "pos": [
         460,
-        4492
+        4828
       ],
       "size": [
         320,
-        360
+        384
       ],
       "flags": {},
       "order": 10,
@@ -440,14 +444,15 @@
       "widgets_values": [
         "",
         "Cozy coffee shop interior ambience, espresso machine, quiet chatter, spoons clinking",
-        "eleven_text_to_sound_v2",
+        "eleven_text_to_sound_v3",
         10.0,
         0.3,
         false,
         "mp3_44100_192",
         0,
         "randomize",
-        false
+        false,
+        true
       ]
     },
     {
@@ -455,7 +460,7 @@
       "type": "ElevenLabsPro_SaveAudio",
       "pos": [
         860,
-        3596
+        3836
       ],
       "size": [
         320,
@@ -591,7 +596,7 @@
         435,
         -9,
         770,
-        454
+        478
       ],
       "color": "#3F789E",
       "font_size": 24,
@@ -601,9 +606,9 @@
       "title": "SFX 2",
       "bounding": [
         435,
-        539,
+        563,
         770,
-        678
+        726
       ],
       "color": "#3F789E",
       "font_size": 24,
@@ -613,9 +618,9 @@
       "title": "SFX 3",
       "bounding": [
         435,
-        1311,
+        1383,
         770,
-        902
+        974
       ],
       "color": "#3F789E",
       "font_size": 24,
@@ -625,9 +630,9 @@
       "title": "SFX 4",
       "bounding": [
         435,
-        2307,
+        2451,
         770,
-        1126
+        1222
       ],
       "color": "#3F789E",
       "font_size": 24,
@@ -637,9 +642,9 @@
       "title": "SFX 5",
       "bounding": [
         435,
-        3527,
+        3767,
         770,
-        1350
+        1470
       ],
       "color": "#3F789E",
       "font_size": 24,

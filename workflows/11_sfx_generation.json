@@ -44,7 +44,7 @@
       ],
       "size": [
         320,
-        360
+        384
       ],
       "flags": {},
       "order": 2,
@@ -76,14 +76,15 @@
       "widgets_values": [
         "",
         "Thunderclap echoing through a deep canyon at dusk",
-        "eleven_text_to_sound_v2",
+        "eleven_text_to_sound_v3",
         5.0,
         0.3,
         false,
         "mp3_44100_192",
         0,
         "randomize",
-        false
+        false,
+        true
       ]
     },
     {
@@ -152,7 +153,7 @@
         435,
         -9,
         370,
-        454
+        478
       ],
       "color": "#3F789E",
       "font_size": 24,
