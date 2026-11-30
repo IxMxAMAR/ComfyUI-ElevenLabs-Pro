@@ -19,9 +19,12 @@ Then restart ComfyUI.
 ## API key
 
 Set the `ELEVENLABS_API_KEY` environment variable, or paste your key into
-the `ElevenLabs Pro - API Key` node. Keys are scrubbed from any raised
+the `api_key` field of a node or of the `ElevenLabs Pro - API Key` node.
+When a node's key is blank, the environment variable is used and is sent
+only to `api.elevenlabs.io`. The API Key node outputs exactly what you typed
+into it, never the environment variable. Keys are scrubbed from any raised
 error message so they never end up in ComfyUI logs or saved workflow
-PNG metadata.
+PNG metadata. To use a proxy, set `HTTPS_PROXY` before starting ComfyUI.
 
 ## Nodes (30 total)
 
@@ -41,23 +44,23 @@ PNG metadata.
 |------|---------|
 | `Text to Speech` | Full TTS with every API parameter (stability, similarity, style, speed, speaker boost, language, normalization, seed, previous/next text, PVC-as-IVC, enable_logging, pronunciation dicts, Japanese language normalization). Auto-validates eleven_v3 normalization, turbo language requirement. |
 | `TTS with Timestamps` | TTS + character-level alignment JSON, with voice settings, language, normalization and previous/next text. |
-| `Text to Dialogue` | Multi-speaker (up to 10) `eleven_v3` / `eleven_v4` dialogue with previous/future text, PVC-as-IVC and pronunciation dictionaries. Total text length validated. |
+| `Text to Dialogue` | Multi-speaker (up to 10) `eleven_v3` / `eleven_v4` dialogue with previous/future text, `clone_strength` and pronunciation dictionaries. Total text length validated. |
 | `Text to Dialogue with Timestamps` | Same inputs as Text to Dialogue, plus character-level alignment JSON and per-voice segments JSON. |
 | `Voice Tag Inserter` | Pure-text helper — dropdown of v3 expression tags (`[whispers]`, `[laughs]`, `[excited]`, …) injected into your prompt. |
 
 ### Audio (API) — 5 nodes
 | Node | Purpose |
 |------|---------|
-| `Speech to Speech` | Transform an AUDIO input to another voice. |
-| `Sound Effects` | Text → SFX with duration (or model-chosen duration) / prompt_influence / loop / seed. Uses the `eleven_text_to_sound_v2` model id. |
+| `Speech to Speech` | Transform an AUDIO input to another voice (voice changer endpoint). |
+| `Sound Effects` | Text → SFX with duration (or model-chosen duration) / prompt_influence / loop / seed. Defaults to `eleven_text_to_sound_v3`. |
 | `Audio Isolation` | Remove background noise / isolate vocals. |
-| `Speech to Text` | Transcribe AUDIO via `scribe_v2` or `scribe_v2_medical`, with diarization, speaker roles, multichannel, audio-event tagging, keyterms, no-verbatim, transcript editing (`edited_text` output), temperature, seed. |
+| `Speech to Text` | Transcribe AUDIO via `scribe_v2`, `scribe_v2_medical` or `scribe_v3`, with diarization, speaker roles, multichannel, audio-event tagging, keyterms, no-verbatim, number format and secondary languages (`scribe_v3`), transcript editing (`edited_text` output), temperature, seed. |
 | `Forced Alignment` | Align a known transcript to AUDIO and get word-level timings (feeds Subtitle Export). |
 
 ### Music — 2 nodes
 | Node | Purpose |
 |------|---------|
-| `Music Generation` | Text-prompt OR `composition_plan` JSON, with `music_v1` / `music_v2` / `music_v2_5`. 3 – 600 s. Lyrics, generation mode, finetunes, force instrumental, respect section durations, C2PA signing. |
+| `Music Generation` | Text-prompt OR `composition_plan` JSON, with `music_v2_5` / `music_v2` / `music_v1` (deprecated). 3 – 600 s. Lyrics, generation mode, finetunes, force instrumental, respect section durations, C2PA signing. |
 | `Music Composition Plan` | Prompt → composition plan JSON to edit and feed into Music Generation. |
 
 ### Audio (pure-Python utilities) — 7 nodes
@@ -80,13 +83,13 @@ PNG metadata.
 ### Config — 2 nodes
 | Node | Purpose |
 |------|---------|
-| `API Key` | Hold the key and pass it to other nodes. `password=True` masks it in the UI. |
+| `API Key` | Hold the key and pass it to other nodes. `password=True` masks it in the UI. Outputs only the value entered in the node. |
 | `Account Info` | Subscription tier + character usage. **PII-redacted by default** — email, name, billing IDs are stripped before being returned so saved workflows don't leak your identity. |
 
 ## Models
 
 ### TTS
-- `eleven_v4` — most expressive, 90+ languages (10 000 char limit)
+- `eleven_v4` — most expressive, 90+ languages (100 000 char limit)
 - `eleven_v3` — expressive, supports `[whispers]`/`[laughs]`/v3 tags (5 000 char limit, auto-forces normalization=off)
 - `eleven_multilingual_v2` (10 000 chars)
 - `eleven_flash_v2_5`, `eleven_turbo_v2_5` (40 000 chars, **require explicit language**)
@@ -101,16 +104,16 @@ PNG metadata.
 - `eleven_multilingual_sts_v2`, `eleven_english_sts_v2`
 
 ### Speech-to-Text
-- `scribe_v2`, `scribe_v2_medical` (`scribe_v1` was removed on 2026-07-09)
+- `scribe_v2`, `scribe_v2_medical`, `scribe_v3` (`scribe_v1` was removed on 2026-07-09)
 
 ### Voice Design
 - `eleven_multilingual_ttv_v2`, `eleven_ttv_v3`
 
 ### SFX
-- `eleven_text_to_sound_v2`
+- `eleven_text_to_sound_v3`, `eleven_text_to_sound_v2` (deprecated; `eleven_sfx_v2` is kept as an alias of it)
 
 ### Music
-- `music_v1`, `music_v2`, `music_v2_5`
+- `music_v2_5`, `music_v2`, `music_v1` (deprecated, removal scheduled for 2027-01-31)
 
 ## Output formats
 
@@ -119,7 +122,9 @@ mp3 (44.1k @ 192/128/96/64/32, 24k @ 48, 22k @ 32),
 wav (44.1k / 48k / 32k / 24k / 22k / 16k / 8k),
 pcm (44.1k / 48k / 32k / 24k / 22k / 16k / 8k),
 opus (48k @ 192/128/96/64/32).
-Music Generation also accepts mp3 (48k @ 128/192/240/320).
+Sound Effects and Text to Dialogue also accept `ulaw_8000` / `alaw_8000`.
+Music Generation accepts `auto`, mp3 (incl. 48k @ 128/192/240/320), pcm, opus
+and `ulaw_8000` / `alaw_8000`, but no wav.
 
 The PCM path is decoded directly as int16 little-endian mono so it works
 without an MP3 decoder. WAV / MP3 / Opus use `soundfile` first, fall

@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] — 2026-11-30
+
+### Changed
+
+- **API Key node:** outputs exactly the key typed into it. It no longer reads
+  `ELEVENLABS_API_KEY`; nodes with a blank `api_key` still use the environment
+  variable themselves, and send it only to `api.elevenlabs.io`.
+- **Voice IDs** may only contain letters, digits, `-` and `_`.
+- **Save Audio:** the subdirectory and file are confirmed to stay inside the
+  output folder (symlinks included), and `format` must be wav, mp3, flac or ogg.
+- Requests no longer follow redirects, and an unexpected redirect is reported
+  as an error.
+- **Speech to Speech** uses the `/v1/voice-changer` endpoint.
+- **Sound Effects** defaults to `eleven_text_to_sound_v3` (v2 is deprecated;
+  `eleven_sfx_v2` still loads and maps to v2).
+- **Music Generation / Music Composition Plan** default to `music_v2_5`
+  (`music_v1` is deprecated).
+- **Music Generation** `output_format` now lists the formats the API accepts:
+  `auto`, mp3, pcm, opus, `ulaw_8000`, `alaw_8000`. The wav options are gone,
+  so saved workflows that selected one need another format.
+- `eleven_v4` accepts up to 100 000 characters per request.
+- **Text to Dialogue:** `use_pvc_as_ivc` is deprecated by ElevenLabs and no
+  longer sent; use `clone_strength`.
+- **Text to Speech:** `apply_language_text_normalization` is deprecated and no
+  longer sent; `use_pvc_as_ivc` is sent only when enabled.
+- **Speech to Text:** `temperature` goes up to 2.0; tooltips updated.
+
+### Added
+
+- `scribe_v3` model, with new optional inputs `numbers_format` and
+  `secondary_language_codes`.
+- `clone_strength` on Text to Speech and Text to Dialogue.
+- `enable_logging` on Music Generation and Sound Effects.
+- `ulaw_8000` / `alaw_8000` output on Sound Effects and Text to Dialogue
+  (decoded to AUDIO).
+
+### Removed
+
+- Unused shared helpers (`download_file`, the API key node base classes).
+
 ## [2.3.0] — 2026-10-02
 
 Tracks the current ElevenLabs API: new models, new parameters, four new

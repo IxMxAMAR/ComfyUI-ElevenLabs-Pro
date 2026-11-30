@@ -72,7 +72,9 @@ def test_shut_down_models_removed():
 def test_new_models_available():
     assert "eleven_v4" in utils.TTS_MODELS
     assert "eleven_v4" in utils.DIALOGUE_MODELS
-    assert "scribe_v2_medical" in utils.STT_MODELS
+    assert {"scribe_v2_medical", "scribe_v3"} <= set(utils.STT_MODELS)
+    assert utils.SFX_MODELS[0] == "eleven_text_to_sound_v3"
+    assert utils.MUSIC_MODELS[0] == "music_v2_5"
     assert {"music_v1", "music_v2", "music_v2_5"} <= set(utils.MUSIC_MODELS)
     assert utils.VOICE_DESIGN_MODELS == ["eleven_multilingual_ttv_v2", "eleven_ttv_v3"]
 
@@ -80,14 +82,16 @@ def test_new_models_available():
 def test_defaults_unchanged():
     assert nodes.ElevenLabsPro_TTS.INPUT_TYPES()["required"]["model"][1]["default"] == "eleven_v3"
     assert nodes.ElevenLabsPro_STT.INPUT_TYPES()["required"]["model"][1]["default"] == "scribe_v2"
-    assert nodes.ElevenLabsPro_Music.INPUT_TYPES()["optional"]["model"][1]["default"] == "music_v1"
+    assert nodes.ElevenLabsPro_Music.INPUT_TYPES()["optional"]["model"][1]["default"] == "music_v2_5"
+    assert nodes.ElevenLabsPro_MusicPlan.INPUT_TYPES()["optional"]["model"][1]["default"] == "music_v2_5"
+    assert nodes.ElevenLabsPro_SFX.INPUT_TYPES()["optional"]["model"][1]["default"] == "eleven_text_to_sound_v3"
     assert nodes.ElevenLabsPro_Dialogue.INPUT_TYPES()["required"]["model"][1]["default"] == "eleven_v3"
 
 
 def test_char_limits_follow_docs():
-    utils.validate_text_length("x" * 10000, "eleven_v4")
+    utils.validate_text_length("x" * 100000, "eleven_v4")
     with pytest.raises(ValueError):
-        utils.validate_text_length("x" * 10001, "eleven_v4")
+        utils.validate_text_length("x" * 100001, "eleven_v4")
     with pytest.raises(ValueError):
         utils.validate_text_length("x" * 30001, "eleven_flash_v2")
 
@@ -102,22 +106,25 @@ def test_tts_accepts_eleven_v4():
 # --------- New widgets are appended after existing ones ---------
 
 def test_new_inputs_are_appended_last():
-    assert _optional_names(nodes.ElevenLabsPro_TTS)[-1] == "apply_language_text_normalization"
+    assert _optional_names(nodes.ElevenLabsPro_TTS)[-2:] == ["apply_language_text_normalization", "clone_strength"]
     assert _optional_names(nodes.ElevenLabsPro_TTSTimestamps)[:5] == [
         "stability", "similarity_boost", "output_format", "seed", "enable_logging",
     ]
-    assert _optional_names(nodes.ElevenLabsPro_SFX)[-1] == "auto_duration"
-    assert _optional_names(nodes.ElevenLabsPro_STT)[-3:] == [
+    assert _optional_names(nodes.ElevenLabsPro_SFX)[-2:] == ["auto_duration", "enable_logging"]
+    assert _optional_names(nodes.ElevenLabsPro_STT)[-5:] == [
         "transcript_edit", "use_multi_channel", "detect_speaker_roles",
+        "numbers_format", "secondary_language_codes",
     ]
-    assert _optional_names(nodes.ElevenLabsPro_Music)[-5:] == [
+    assert _optional_names(nodes.ElevenLabsPro_Music)[-6:] == [
         "finetune_id", "finetune_strength", "use_phonetic_names", "generation_mode", "lyrics_text",
+        "enable_logging",
     ]
     assert _optional_names(nodes.ElevenLabsPro_VoiceClone)[-1] == "labels"
     assert _optional_names(nodes.ElevenLabsPro_VoiceCreate) == ["voice_description", "labels"]
     assert _optional_names(nodes.ElevenLabsPro_VoiceDesign)[0] == "preview_index"
-    assert _optional_names(nodes.ElevenLabsPro_Dialogue)[-4:] == [
+    assert _optional_names(nodes.ElevenLabsPro_Dialogue)[-5:] == [
         "previous_text", "future_text", "use_pvc_as_ivc", "pronunciation_dictionary_locators",
+        "clone_strength",
     ]
     assert nodes.ElevenLabsPro_STT.RETURN_NAMES[:3] == ("text", "language_code", "words_json")
 
@@ -277,15 +284,25 @@ def test_voice_clone_sends_labels():
 
 # --------- TTS / TTS with timestamps ---------
 
-def test_tts_language_normalization_only_sent_when_enabled():
-    with Capture() as cap:
-        nodes.ElevenLabsPro_TTS().generate(api_key="k", text="hi", voice_id="v", model="eleven_v3")
-    assert "apply_language_text_normalization" not in cap.body
+def test_tts_deprecated_language_normalization_not_sent():
     with Capture() as cap:
         nodes.ElevenLabsPro_TTS().generate(
             api_key="k", text="hi", voice_id="v", model="eleven_flash_v2_5",
             language="Japanese (ja)", apply_language_text_normalization=True)
-    assert cap.body["apply_language_text_normalization"] is True
+    assert "apply_language_text_normalization" not in cap.body
+
+
+def test_tts_pvc_as_ivc_and_clone_strength_only_sent_when_set():
+    with Capture() as cap:
+        nodes.ElevenLabsPro_TTS().generate(api_key="k", text="hi", voice_id="v", model="eleven_v4")
+    assert "use_pvc_as_ivc" not in cap.body
+    assert "clone_strength" not in cap.body["voice_settings"]
+    with Capture() as cap:
+        nodes.ElevenLabsPro_TTS().generate(
+            api_key="k", text="hi", voice_id="v", model="eleven_v4",
+            use_pvc_as_ivc=True, clone_strength=0.0)
+    assert cap.body["use_pvc_as_ivc"] is True
+    assert cap.body["voice_settings"]["clone_strength"] == 0.0
 
 
 def test_tts_pronunciation_locators_still_sent():
@@ -352,6 +369,18 @@ def test_sfx_default_sends_duration():
     with Capture() as cap:
         nodes.ElevenLabsPro_SFX().generate(api_key="k", text="thunder")
     assert cap.body["duration_seconds"] == 5.0
+    assert cap.body["model_id"] == "eleven_text_to_sound_v3"
+    assert cap.kwargs["params"] == {"output_format": "mp3_44100_128"}
+
+
+def test_sfx_legacy_alias_maps_to_v2_and_logging_flag():
+    with Capture() as cap:
+        nodes.ElevenLabsPro_SFX().generate(
+            api_key="k", text="thunder", model="eleven_sfx_v2", enable_logging=False,
+            output_format="ulaw_8000")
+    assert cap.body["model_id"] == "eleven_text_to_sound_v2"
+    assert cap.kwargs["params"] == {"output_format": "ulaw_8000", "enable_logging": "false"}
+    assert cap.decoded_format == "ulaw_8000"
 
 
 def test_audio_isolation_sends_no_output_format_and_decodes_mp3():
@@ -481,18 +510,20 @@ def test_dialogue_eleven_v4_and_new_params():
         nodes.ElevenLabsPro_Dialogue().generate(
             api_key="k", text1="hi", voice_id1="v1", model="eleven_v4",
             previous_text=" before ", future_text=" after ", use_pvc_as_ivc=True,
+            clone_strength=0.25,
             pronunciation_dictionary_locators=json.dumps(locators), output_format="wav_44100")
     assert cap.body["model_id"] == "eleven_v4"
     assert cap.body["previous_text"] == "before"
     assert cap.body["future_text"] == "after"
-    assert cap.body["use_pvc_as_ivc"] is True
+    assert "use_pvc_as_ivc" not in cap.body
+    assert cap.body["settings"] == {"stability": 0.5, "clone_strength": 0.25}
     assert cap.body["pronunciation_dictionary_locators"] == locators
     assert cap.kwargs["params"] == {"output_format": "wav_44100"}
 
 
 def test_dialogue_output_formats_cover_all_formats():
     fmt = nodes.ElevenLabsPro_Dialogue.INPUT_TYPES()["optional"]["output_format"]
-    assert set(utils.OUTPUT_FORMATS) == set(fmt[0])
+    assert set(utils.OUTPUT_FORMATS) | {"ulaw_8000", "alaw_8000"} == set(fmt[0])
     assert {"mp3_44100_192", "opus_48000_192"} <= set(fmt[0])
 
 
@@ -532,7 +563,7 @@ def test_music_prompt_request_defaults():
     with Capture() as cap:
         nodes.ElevenLabsPro_Music().generate(api_key="k", prompt="synthwave", duration_seconds=12.0)
     assert cap.body == {
-        "model_id": "music_v1",
+        "model_id": "music_v2_5",
         "store_for_inpainting": False,
         "sign_with_c2pa": False,
         "prompt": "synthwave",
@@ -579,10 +610,17 @@ def test_music_finetune_strength_ignored_without_finetune_id():
     assert "finetune_strength" not in cap.body
 
 
-def test_music_output_formats_include_48k_mp3():
+def test_music_output_formats_match_api_enum():
     fmt = nodes.ElevenLabsPro_Music.INPUT_TYPES()["optional"]["output_format"][0]
-    assert {"mp3_48000_128", "mp3_48000_192", "mp3_48000_240", "mp3_48000_320"} <= set(fmt)
-    assert set(utils.OUTPUT_FORMATS) <= set(fmt)
+    assert {"auto", "mp3_48000_128", "mp3_48000_192", "mp3_48000_240", "mp3_48000_320",
+            "ulaw_8000", "alaw_8000"} <= set(fmt)
+    assert not [f for f in fmt if f.startswith("wav_")]
+
+
+def test_music_enable_logging_flag():
+    with Capture() as cap:
+        nodes.ElevenLabsPro_Music().generate(api_key="k", prompt="x", enable_logging=False)
+    assert cap.kwargs["params"] == {"output_format": "mp3_44100_128", "enable_logging": "false"}
 
 
 def test_music_plan_node_request():
@@ -598,8 +636,57 @@ def test_music_plan_node_request():
 def test_music_plan_node_length_optional_and_validated():
     with Capture({}) as cap:
         nodes.ElevenLabsPro_MusicPlan().plan(api_key="k", prompt="x")
-    assert cap.body == {"prompt": "x", "model_id": "music_v1"}
+    assert cap.body == {"prompt": "x", "model_id": "music_v2_5"}
     with pytest.raises(ValueError, match="between 3 and 600"):
         nodes.ElevenLabsPro_MusicPlan().plan(api_key="k", prompt="x", duration_seconds=2.0)
     with pytest.raises(ValueError, match="empty"):
         nodes.ElevenLabsPro_MusicPlan().plan(api_key="k", prompt=" ")
+
+
+# --------- Voice changer, STT, id validation ---------
+
+def test_sts_uses_voice_changer_endpoint():
+    with Capture() as cap:
+        nodes.ElevenLabsPro_STS().transform(api_key="k", audio=AUDIO, voice_id="vid", model="eleven_multilingual_sts_v2")
+    assert cap.url.endswith("/v1/voice-changer/vid")
+
+
+def test_stt_scribe_v3_params():
+    with Capture({"text": "hi", "language_code": "en", "words": []}) as cap:
+        nodes.ElevenLabsPro_STT().transcribe(
+            api_key="k", audio=AUDIO, model="scribe_v3", numbers_format="digits",
+            secondary_language_codes="es, fr", temperature=1.5)
+    assert cap.form["model_id"] == "scribe_v3"
+    assert cap.form["numbers_format"] == "digits"
+    assert cap.form["secondary_language_codes"] == ["es", "fr"]
+    assert cap.form["temperature"] == "1.5"
+    with Capture({"text": "hi", "language_code": "en", "words": []}) as cap:
+        nodes.ElevenLabsPro_STT().transcribe(api_key="k", audio=AUDIO, model="scribe_v2")
+    assert "numbers_format" not in cap.form
+    assert "secondary_language_codes" not in cap.form
+
+
+@pytest.mark.parametrize("bad", ["../../v1/user", "a/b", "x?y=1", "x#", "a b", "%2e%2e", "", "  "])
+def test_voice_id_rejected_when_unsafe(bad):
+    with Capture():
+        with pytest.raises(ValueError):
+            nodes.ElevenLabsPro_TTS().generate(api_key="k", text="hi", voice_id=bad, model="eleven_v3")
+        with pytest.raises(ValueError):
+            nodes.ElevenLabsPro_TTSTimestamps().generate(api_key="k", text="hi", voice_id=bad, model="eleven_v3")
+        with pytest.raises(ValueError):
+            nodes.ElevenLabsPro_VoiceRemix().remix(api_key="k", voice_id=bad, voice_description="d", text="t")
+        with pytest.raises(ValueError):
+            nodes.ElevenLabsPro_STS().transform(api_key="k", audio=AUDIO, voice_id=bad, model="eleven_multilingual_sts_v2")
+
+
+def test_voice_id_with_surrounding_space_is_stripped():
+    with Capture() as cap:
+        nodes.ElevenLabsPro_TTS().generate(api_key="k", text="hi", voice_id=" abc-1_Z ", model="eleven_v3")
+    assert cap.url.endswith("/v1/text-to-speech/abc-1_Z")
+
+
+def test_api_requests_only_go_to_official_host():
+    with pytest.raises(ValueError, match="ElevenLabs API"):
+        utils.api_post("https://evil.example/v1/x", "k", json={})
+    with pytest.raises(ValueError, match="ElevenLabs API"):
+        utils.api_get("https://api.elevenlabs.io.evil.example/v1/user", "k")

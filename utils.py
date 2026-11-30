@@ -11,6 +11,7 @@ logs/UI/workflow PNGs via shared.errors.parse_error_response(extra_secrets=).
 
 import io
 import os
+import re
 import time
 import hashlib
 import struct
@@ -61,27 +62,23 @@ STS_MODELS = [
 STT_MODELS = [
     "scribe_v2",
     "scribe_v2_medical",
+    "scribe_v3",
 ]
 
-# Correct ID is `eleven_text_to_sound_v2` (verified 2026-05 against docs).
-# `eleven_sfx_v2` was an internal alias kept as a fallback for backward compat.
+# eleven_text_to_sound_v2 is deprecated (removed 2027-03-01). `eleven_sfx_v2` is a
+# legacy alias of it, kept so older workflows still load.
 SFX_MODELS = [
+    "eleven_text_to_sound_v3",
     "eleven_text_to_sound_v2",
     "eleven_sfx_v2",
 ]
+SFX_MODEL_ALIASES = {"eleven_sfx_v2": "eleven_text_to_sound_v2"}
 
+# music_v1 is deprecated (removed 2027-01-31).
 MUSIC_MODELS = [
-    "music_v1",
-    "music_v2",
     "music_v2_5",
-]
-
-# Output formats accepted by /v1/music in addition to OUTPUT_FORMATS
-MUSIC_EXTRA_OUTPUT_FORMATS = [
-    "mp3_48000_128",
-    "mp3_48000_192",
-    "mp3_48000_240",
-    "mp3_48000_320",
+    "music_v2",
+    "music_v1",
 ]
 
 DIALOGUE_MODELS = [
@@ -128,6 +125,37 @@ OUTPUT_FORMATS = [
     "opus_48000_32",
 ]
 
+# 8 kHz G.711 telephony formats, accepted by SFX, Dialogue and Music
+TELEPHONY_FORMATS = ["ulaw_8000", "alaw_8000"]
+
+# /v1/music accepts no wav_* formats; "auto" lets the API choose
+MUSIC_OUTPUT_FORMATS = [
+    "auto",
+    "mp3_44100_192",
+    "mp3_44100_128",
+    "mp3_44100_96",
+    "mp3_44100_64",
+    "mp3_44100_32",
+    "mp3_48000_320",
+    "mp3_48000_240",
+    "mp3_48000_192",
+    "mp3_48000_128",
+    "mp3_24000_48",
+    "mp3_22050_32",
+    "pcm_44100",
+    "pcm_48000",
+    "pcm_32000",
+    "pcm_24000",
+    "pcm_22050",
+    "pcm_16000",
+    "pcm_8000",
+    "opus_48000_192",
+    "opus_48000_128",
+    "opus_48000_96",
+    "opus_48000_64",
+    "opus_48000_32",
+] + TELEPHONY_FORMATS
+
 # Formats that ComfyUI can decode into audio tensors
 DECODABLE_FORMATS = {
     "mp3_44100_192", "mp3_44100_128", "mp3_44100_96", "mp3_44100_64",
@@ -136,6 +164,7 @@ DECODABLE_FORMATS = {
     "wav_22050", "wav_16000", "wav_8000",
     "pcm_44100", "pcm_48000", "pcm_32000", "pcm_24000",
     "pcm_22050", "pcm_16000", "pcm_8000",
+    "ulaw_8000", "alaw_8000",
 }
 
 LANGUAGES = [
@@ -233,7 +262,7 @@ VOICE_MAP = {
 
 # Model character limits
 _MODEL_CHAR_LIMITS = {
-    "eleven_v4": 10000,
+    "eleven_v4": 100000,
     "eleven_v3": 5000,
     "eleven_multilingual_v2": 10000,
     "eleven_flash_v2_5": 40000,
@@ -291,7 +320,11 @@ def _cache_get(key: str):
 
 
 def get_api_key(api_key_input: str = "") -> str:
-    """Resolve an ElevenLabs API key from input or ELEVENLABS_API_KEY env var."""
+    """Resolve the key to send: the node's value, else ELEVENLABS_API_KEY.
+
+    Only call this where a request to ELEVENLABS_API_BASE is built; the result
+    must never be returned from a node.
+    """
     key = api_key_input.strip() if api_key_input else ""
     if key:
         return key
@@ -299,10 +332,25 @@ def get_api_key(api_key_input: str = "") -> str:
     if key:
         return key
     raise ValueError(
-        "ElevenLabs API key required. Either:\n"
-        "  1. Connect an API key string to the node\n"
-        "  2. Set ELEVENLABS_API_KEY environment variable"
+        "ElevenLabs API key required: enter it in the node's api_key field "
+        "or set ELEVENLABS_API_KEY."
     )
+
+
+_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def validate_path_id(value: str, name: str = "voice_id") -> str:
+    """Return `value` stripped, or raise if it is unsafe inside a URL path."""
+    value = (value or "").strip()
+    if not _ID_PATTERN.fullmatch(value):
+        raise ValueError(f"{name} may only contain letters, digits, '-' and '_'.")
+    return value
+
+
+def _require_official_url(url: str) -> None:
+    if not url.startswith(ELEVENLABS_API_BASE + "/"):
+        raise ValueError("Requests carrying the API key must go to the ElevenLabs API.")
 
 
 def api_headers(api_key: str) -> dict:
@@ -346,6 +394,7 @@ def api_post(url: str, api_key: str, timeout: float = 300, **kwargs) -> "request
     Scrubs the api_key from any error message before raising so the key
     cannot leak into ComfyUI logs / UI / saved workflow PNGs.
     """
+    _require_official_url(url)
     headers = kwargs.pop("headers", None) or {"xi-api-key": api_key}
     if "Content-Type" not in headers and "files" not in kwargs and "data" not in kwargs:
         headers["Content-Type"] = "application/json"
@@ -364,6 +413,7 @@ def api_post(url: str, api_key: str, timeout: float = 300, **kwargs) -> "request
 
 def api_get(url: str, api_key: str, timeout: float = 30, **kwargs) -> "requests.Response":
     """GET with retry logic."""
+    _require_official_url(url)
     headers = kwargs.pop("headers", None) or {"xi-api-key": api_key}
     try:
         return api_request_with_retry(
@@ -485,6 +535,22 @@ def silence_audio(seconds: float = 1.0, sample_rate: int = 44100, channels: int 
     }
 
 
+def _g711_to_float(data: bytes, mu_law: bool) -> np.ndarray:
+    """Decode 8-bit G.711 mu-law / A-law bytes to float32 in [-1, 1]."""
+    b = np.frombuffer(data, dtype=np.uint8).astype(np.int32)
+    if mu_law:
+        b = ~b & 0xFF
+        t = (((b & 0x0F) << 3) + 0x84) << ((b & 0x70) >> 4)
+        pcm = np.where(b & 0x80, 0x84 - t, t - 0x84)
+    else:
+        b = b ^ 0x55
+        seg = (b & 0x70) >> 4
+        t = (b & 0x0F) << 4
+        t = np.where(seg == 0, t + 8, (t + 0x108) << np.maximum(seg - 1, 0))
+        pcm = np.where(b & 0x80, t, -t)
+    return (pcm / 32768.0).astype(np.float32)
+
+
 def audio_bytes_to_comfy(audio_bytes: bytes, output_format: str) -> dict:
     """Convert ElevenLabs API audio bytes to ComfyUI AUDIO dict.
 
@@ -518,6 +584,11 @@ def audio_bytes_to_comfy(audio_bytes: bytes, output_format: str) -> dict:
             return silence_audio(1.0, sample_rate)
         waveform = torch.from_numpy(audio_np.copy()).unsqueeze(0).unsqueeze(0)
         return {"waveform": waveform, "sample_rate": int(sample_rate)}
+
+    if output_format in TELEPHONY_FORMATS:
+        audio_np = _g711_to_float(audio_bytes, output_format.startswith("ulaw"))
+        waveform = torch.from_numpy(audio_np).unsqueeze(0).unsqueeze(0)
+        return {"waveform": waveform, "sample_rate": 8000}
 
     # For WAV / MP3 / Opus — try soundfile (in-memory), fall back to torchaudio.
     try:

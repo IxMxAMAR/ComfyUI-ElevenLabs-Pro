@@ -15,6 +15,7 @@ ElevenLabs nodes for ComfyUI.
 """
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -22,6 +23,8 @@ import re
 import time
 
 import torch
+
+import folder_paths
 
 try:
     from .shared.node_utils import AlwaysExecuteMixin, InputCacheMixin
@@ -40,7 +43,9 @@ try:
         SFX_MAX_DURATION,
         MUSIC_MODELS,
         MUSIC_MAX_SECONDS,
-        MUSIC_EXTRA_OUTPUT_FORMATS,
+        MUSIC_OUTPUT_FORMATS,
+        SFX_MODEL_ALIASES,
+        TELEPHONY_FORMATS,
         DIALOGUE_MODELS,
         VOICE_DESIGN_MODELS,
         OUTPUT_FORMATS,
@@ -56,6 +61,7 @@ try:
         check_response,
         fetch_all_voices,
         validate_text_length,
+        validate_path_id,
         audio_bytes_to_comfy,
         comfy_audio_to_bytes,
         silence_audio,
@@ -73,7 +79,9 @@ except ImportError:
     SFX_MAX_DURATION,
     MUSIC_MODELS,
     MUSIC_MAX_SECONDS,
-    MUSIC_EXTRA_OUTPUT_FORMATS,
+    MUSIC_OUTPUT_FORMATS,
+    SFX_MODEL_ALIASES,
+    TELEPHONY_FORMATS,
     DIALOGUE_MODELS,
     VOICE_DESIGN_MODELS,
     OUTPUT_FORMATS,
@@ -89,6 +97,7 @@ except ImportError:
     check_response,
     fetch_all_voices,
     validate_text_length,
+    validate_path_id,
     audio_bytes_to_comfy,
     comfy_audio_to_bytes,
     silence_audio,
@@ -125,6 +134,20 @@ _TT_ENABLE_LOGGING = (
 )
 
 CATEGORY_BASE = "ElevenLabs Pro"
+
+TELEPHONY_OUTPUT_FORMATS = OUTPUT_FORMATS + TELEPHONY_FORMATS
+
+
+def _contained_path(path):
+    """Resolve `path` and require it to be inside ComfyUI's input, output or temp folder."""
+    real = os.path.realpath(path)
+    for root in (folder_paths.get_input_directory(),
+                 folder_paths.get_output_directory(),
+                 folder_paths.get_temp_directory()):
+        root = os.path.realpath(root)
+        if os.path.commonpath([real, root]) == root:
+            return real
+    raise ValueError("ElevenLabs Pro: path must be inside ComfyUI's input, output or temp folder")
 
 
 def _enforce_v3_normalization(model: str, requested: str) -> str:
@@ -586,8 +609,7 @@ class ElevenLabsPro_VoiceRemix(InputCacheMixin):
 
     def remix(self, api_key, voice_id, voice_description, text, preview_index=0,
               auto_generate_text=False, loudness=0.5, guidance_scale=2.0, seed=0):
-        if not voice_id or not voice_id.strip():
-            raise ValueError("voice_id is required.")
+        voice_id = validate_path_id(voice_id)
         if not voice_description or not voice_description.strip():
             raise ValueError("Voice description is required.")
 
@@ -596,7 +618,7 @@ class ElevenLabsPro_VoiceRemix(InputCacheMixin):
 
         key = get_api_key(api_key)
         resp = api_post(
-            f"{ELEVENLABS_API_BASE}/v1/text-to-voice/{voice_id.strip()}/remix",
+            f"{ELEVENLABS_API_BASE}/v1/text-to-voice/{voice_id}/remix",
             key,
             timeout=120,
             json=body,
@@ -757,7 +779,7 @@ class ElevenLabsPro_TTS(InputCacheMixin):
                 }),
                 "use_pvc_as_ivc": ("BOOLEAN", {
                     "default": False,
-                    "tooltip": "Use the IVC version of a Professional Voice Clone.",
+                    "tooltip": "Use the IVC version of a Professional Voice Clone. Only sent when enabled.",
                 }),
                 "enable_logging": ("BOOLEAN", {
                     "default": True,
@@ -769,7 +791,11 @@ class ElevenLabsPro_TTS(InputCacheMixin):
                 }),
                 "apply_language_text_normalization": ("BOOLEAN", {
                     "default": False,
-                    "tooltip": "Language-specific text normalization for correct pronunciation. Currently only supported for Japanese; can heavily increase latency.",
+                    "tooltip": "Deprecated by ElevenLabs and no longer sent.",
+                }),
+                "clone_strength": ("FLOAT", {
+                    "default": -1.0, "min": -1.0, "max": 1.0, "step": 0.01,
+                    "tooltip": "How closely a Professional Voice Clone fine-tuned for eleven_v4 matches its samples (0 = more versatile, 1 = closer to the original). -1 = not sent, the voice's saved setting is used.",
                 }),
             },
         }
@@ -786,12 +812,13 @@ class ElevenLabsPro_TTS(InputCacheMixin):
                  seed=0, previous_text="", next_text="",
                  use_pvc_as_ivc=False, enable_logging=True,
                  pronunciation_dictionary_locators="",
-                 apply_language_text_normalization=False):
+                 apply_language_text_normalization=False, clone_strength=-1.0):
 
         if not text or not text.strip():
             raise ValueError("Text input is empty.")
         if not voice_id or not voice_id.strip():
             raise ValueError("voice_id is required. Connect a Voice Selector node.")
+        voice_id = validate_path_id(voice_id)
 
         validate_text_length(text, model)
 
@@ -816,9 +843,12 @@ class ElevenLabsPro_TTS(InputCacheMixin):
                 "use_speaker_boost": use_speaker_boost,
             },
             "apply_text_normalization": _enforce_v3_normalization(model, apply_text_normalization),
-            "use_pvc_as_ivc": bool(use_pvc_as_ivc),
         }
 
+        if use_pvc_as_ivc:
+            body["use_pvc_as_ivc"] = True
+        if clone_strength >= 0.0:
+            body["voice_settings"]["clone_strength"] = clone_strength
         if lang_code:
             body["language_code"] = lang_code
         if seed > 0:
@@ -831,15 +861,13 @@ class ElevenLabsPro_TTS(InputCacheMixin):
         locators = _parse_pronunciation_locators(pronunciation_dictionary_locators)
         if locators:
             body["pronunciation_dictionary_locators"] = locators
-        if apply_language_text_normalization:
-            body["apply_language_text_normalization"] = True
 
         params = {"output_format": output_format}
         if not enable_logging:
             params["enable_logging"] = "false"
 
         resp = api_post(
-            f"{ELEVENLABS_API_BASE}/v1/text-to-speech/{voice_id.strip()}",
+            f"{ELEVENLABS_API_BASE}/v1/text-to-speech/{voice_id}",
             key,
             timeout=300,
             json=body,
@@ -851,7 +879,7 @@ class ElevenLabsPro_TTS(InputCacheMixin):
         audio_bytes = resp.content
         info = json.dumps({
             "model": model,
-            "voice_id": voice_id.strip(),
+            "voice_id": voice_id,
             "format": output_format,
             "bytes": len(audio_bytes),
             "characters": len(text),
@@ -938,8 +966,7 @@ class ElevenLabsPro_TTSTimestamps(InputCacheMixin):
 
         if not text or not text.strip():
             raise ValueError("Text input is empty.")
-        if not voice_id or not voice_id.strip():
-            raise ValueError("voice_id is required.")
+        voice_id = validate_path_id(voice_id)
 
         validate_text_length(text, model)
 
@@ -975,7 +1002,7 @@ class ElevenLabsPro_TTSTimestamps(InputCacheMixin):
             params["enable_logging"] = "false"
 
         resp = api_post(
-            f"{ELEVENLABS_API_BASE}/v1/text-to-speech/{voice_id.strip()}/with-timestamps",
+            f"{ELEVENLABS_API_BASE}/v1/text-to-speech/{voice_id}/with-timestamps",
             key,
             timeout=300,
             json=body,
@@ -1039,8 +1066,7 @@ class ElevenLabsPro_STS(InputCacheMixin):
                   use_speaker_boost=True, output_format="mp3_44100_128",
                   seed=0, remove_background_noise=False, enable_logging=True):
 
-        if not voice_id or not voice_id.strip():
-            raise ValueError("voice_id is required.")
+        voice_id = validate_path_id(voice_id)
         key = get_api_key(api_key)
         audio_bytes, _ = comfy_audio_to_bytes(audio)
 
@@ -1066,7 +1092,7 @@ class ElevenLabsPro_STS(InputCacheMixin):
             params["enable_logging"] = "false"
 
         resp = api_post(
-            f"{ELEVENLABS_API_BASE}/v1/speech-to-speech/{voice_id.strip()}",
+            f"{ELEVENLABS_API_BASE}/v1/voice-changer/{voice_id}",
             key,
             timeout=300,
             headers={"xi-api-key": key},
@@ -1099,8 +1125,8 @@ class ElevenLabsPro_SFX(InputCacheMixin):
             },
             "optional": {
                 "model": (SFX_MODELS, {
-                    "default": "eleven_text_to_sound_v2",
-                    "tooltip": "Sound effects model. Default is the current v2 endpoint.",
+                    "default": "eleven_text_to_sound_v3",
+                    "tooltip": "Sound effects model. v2 is deprecated; eleven_sfx_v2 is an old alias of v2.",
                 }),
                 "duration": ("FLOAT", {
                     "default": 5.0, "min": 0.5, "max": SFX_MAX_DURATION, "step": 0.1,
@@ -1110,8 +1136,8 @@ class ElevenLabsPro_SFX(InputCacheMixin):
                     "default": 0.3, "min": 0.0, "max": 1.0, "step": 0.01,
                     "tooltip": "How closely generation follows the prompt.",
                 }),
-                "loop": ("BOOLEAN", {"default": False, "tooltip": "Create a smoothly looping sound effect (v2 model only)."}),
-                "output_format": (OUTPUT_FORMATS, {
+                "loop": ("BOOLEAN", {"default": False, "tooltip": "Create a smoothly looping sound effect."}),
+                "output_format": (TELEPHONY_OUTPUT_FORMATS, {
                     "default": "mp3_44100_128",
                     "tooltip": _TT_OUTPUT_FMT,
                 }),
@@ -1123,6 +1149,7 @@ class ElevenLabsPro_SFX(InputCacheMixin):
                     "default": False,
                     "tooltip": "Let the model pick the duration from the prompt. Ignores `duration`.",
                 }),
+                "enable_logging": ("BOOLEAN", {"default": True, "tooltip": _TT_ENABLE_LOGGING}),
             },
         }
 
@@ -1131,10 +1158,10 @@ class ElevenLabsPro_SFX(InputCacheMixin):
     FUNCTION = "generate"
     CATEGORY = f"{CATEGORY_BASE}/Audio"
 
-    def generate(self, api_key, text, model="eleven_text_to_sound_v2",
+    def generate(self, api_key, text, model="eleven_text_to_sound_v3",
                  duration=5.0, prompt_influence=0.3,
                  loop=False, output_format="mp3_44100_128", seed=0,
-                 auto_duration=False):
+                 auto_duration=False, enable_logging=True):
 
         if not text or not text.strip():
             raise ValueError("Text description is empty.")
@@ -1146,7 +1173,7 @@ class ElevenLabsPro_SFX(InputCacheMixin):
 
         body = {
             "text": text,
-            "model_id": model,
+            "model_id": SFX_MODEL_ALIASES.get(model, model),
             "prompt_influence": prompt_influence,
         }
         if not auto_duration:
@@ -1156,12 +1183,16 @@ class ElevenLabsPro_SFX(InputCacheMixin):
         if seed > 0:
             body["seed"] = seed
 
+        params = {"output_format": output_format}
+        if not enable_logging:
+            params["enable_logging"] = "false"
+
         resp = api_post(
             f"{ELEVENLABS_API_BASE}/v1/sound-generation",
             key,
             timeout=300,
             json=body,
-            params={"output_format": output_format},
+            params=params,
             headers=api_headers(key),
         )
         check_response(resp, api_key=key)
@@ -1254,19 +1285,19 @@ class ElevenLabsPro_STT(InputCacheMixin):
                 }),
                 "diarization_threshold": ("FLOAT", {
                     "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01,
-                    "tooltip": "Speaker diarization threshold. Higher = fewer speakers predicted. 0.5 = not sent (model default, usually 0.22). The API accepts 0.1-0.4 and only with diarize on and num_speakers 0.",
+                    "tooltip": "Speaker diarization threshold. Higher = fewer speakers predicted. 0.5 = not sent (model default, usually 0.22). Only used with diarize on and num_speakers 0.",
                 }),
                 "temperature": ("FLOAT", {
-                    "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01,
-                    "tooltip": "Sampling temperature. 0 = deterministic.",
+                    "default": 0.0, "min": 0.0, "max": 2.0, "step": 0.01,
+                    "tooltip": "Sampling temperature (0-2). 0 = deterministic.",
                 }),
                 "keyterms": ("STRING", {
                     "default": "",
-                    "tooltip": "Comma-separated key terms to bias recognition toward.",
+                    "tooltip": "Comma-separated key terms to bias recognition toward. Up to 1000 terms, each at most 50 characters and 5 words. Billed extra.",
                 }),
                 "no_verbatim": ("BOOLEAN", {
                     "default": False,
-                    "tooltip": "Remove filler words and stutters (scribe_v2 only).",
+                    "tooltip": "Remove filler words and stutters (scribe_v2, scribe_v2_medical, scribe_v3).",
                 }),
                 "transcript_edit": ("STRING", {
                     "default": "",
@@ -1279,6 +1310,14 @@ class ElevenLabsPro_STT(InputCacheMixin):
                 "detect_speaker_roles": ("BOOLEAN", {
                     "default": False,
                     "tooltip": "Label speakers as 'agent' / 'customer'. Requires diarize; cannot be combined with use_multi_channel. Billed extra.",
+                }),
+                "numbers_format": (["default", "digits", "words"], {
+                    "default": "default",
+                    "tooltip": "Write numbers as digits (42) or words (forty-two). scribe_v3 only. 'default' sends nothing.",
+                }),
+                "secondary_language_codes": ("STRING", {
+                    "default": "",
+                    "tooltip": "Comma-separated extra ISO language codes spoken in the audio (e.g. 'es, fr'). scribe_v3 only.",
                 }),
             },
         }
@@ -1293,7 +1332,8 @@ class ElevenLabsPro_STT(InputCacheMixin):
                    num_speakers=0, timestamps_granularity="word", seed=0,
                    diarization_threshold=0.5, temperature=0.0,
                    keyterms="", no_verbatim=False, transcript_edit="",
-                   use_multi_channel=False, detect_speaker_roles=False):
+                   use_multi_channel=False, detect_speaker_roles=False,
+                   numbers_format="default", secondary_language_codes=""):
 
         key = get_api_key(api_key)
         audio_bytes, _ = comfy_audio_to_bytes(audio)
@@ -1328,6 +1368,11 @@ class ElevenLabsPro_STT(InputCacheMixin):
             data["multichannel_output_style"] = "combined"
         if detect_speaker_roles:
             data["detect_speaker_roles"] = "true"
+        if numbers_format != "default":
+            data["numbers_format"] = numbers_format
+        secondary = [c.strip() for c in secondary_language_codes.split(",") if c.strip()]
+        if secondary:
+            data["secondary_language_codes"] = secondary
 
         resp = api_post(
             f"{ELEVENLABS_API_BASE}/v1/speech-to-text",
@@ -1410,7 +1455,7 @@ class ElevenLabsPro_Dialogue(InputCacheMixin):
         inputs = {
             "required": {
                 "api_key": ("STRING", {"default": "", "password": True}),
-                "text1": ("STRING", {"multiline": True, "default": "", "tooltip": "Speaker 1 text."}),
+                "text1": ("STRING", {"multiline": True, "default": "", "tooltip": "Speaker 1 text. Keep the total across all speakers at or below 2000 characters for reliable results."}),
                 "voice_id1": ("STRING", {"default": "", "tooltip": "Speaker 1 voice ID."}),
                 "model": (DIALOGUE_MODELS, {"default": "eleven_v3"}),
             },
@@ -1429,7 +1474,7 @@ class ElevenLabsPro_Dialogue(InputCacheMixin):
             "apply_text_normalization": (["auto", "on", "off"], {"default": "off",
                 "tooltip": "eleven_v3 requires 'off' — keeping default."}),
             "language": (LANGUAGE_OPTIONS, {"default": "Auto Detect"}),
-            "output_format": (OUTPUT_FORMATS, {
+            "output_format": (TELEPHONY_OUTPUT_FORMATS, {
                 "default": "mp3_44100_192",
                 "tooltip": _TT_OUTPUT_FMT,
             }),
@@ -1448,11 +1493,15 @@ class ElevenLabsPro_Dialogue(InputCacheMixin):
             }),
             "use_pvc_as_ivc": ("BOOLEAN", {
                 "default": False,
-                "tooltip": "Use the IVC version of a Professional Voice Clone.",
+                "tooltip": "Deprecated by ElevenLabs and no longer sent. Use clone_strength.",
             }),
             "pronunciation_dictionary_locators": ("STRING", {
                 "default": "",
                 "tooltip": "JSON array of {\"pronunciation_dictionary_id\": ..., \"version_id\": ...} objects (up to 3).",
+            }),
+            "clone_strength": ("FLOAT", {
+                "default": -1.0, "min": -1.0, "max": 1.0, "step": 0.01,
+                "tooltip": "How closely a Professional Voice Clone fine-tuned for eleven_v4 matches its samples (0 = more versatile, 1 = closer to the original). -1 = not sent, the voice's saved setting is used.",
             }),
         })
         return inputs
@@ -1511,8 +1560,9 @@ class ElevenLabsPro_Dialogue(InputCacheMixin):
             body["previous_text"] = previous_text.strip()
         if future_text and future_text.strip():
             body["future_text"] = future_text.strip()
-        if kwargs.get("use_pvc_as_ivc", False):
-            body["use_pvc_as_ivc"] = True
+        clone_strength = kwargs.get("clone_strength", -1.0)
+        if clone_strength >= 0.0:
+            body["settings"]["clone_strength"] = clone_strength
         locators = _parse_pronunciation_locators(kwargs.get("pronunciation_dictionary_locators", ""))
         if locators:
             body["pronunciation_dictionary_locators"] = locators
@@ -1586,7 +1636,7 @@ class ElevenLabsPro_Music(InputCacheMixin):
                 }),
             },
             "optional": {
-                "model": (MUSIC_MODELS, {"default": "music_v1"}),
+                "model": (MUSIC_MODELS, {"default": "music_v2_5"}),
                 "duration_seconds": ("FLOAT", {
                     "default": 30.0, "min": 3.0, "max": MUSIC_MAX_SECONDS, "step": 1.0,
                     "tooltip": f"Duration in seconds (3 - {int(MUSIC_MAX_SECONDS)}). Converted to music_length_ms. Prompt mode only; a composition_plan sets its own length.",
@@ -1616,9 +1666,9 @@ class ElevenLabsPro_Music(InputCacheMixin):
                     "default": "",
                     "tooltip": "Optional JSON composition_plan object — overrides prompt if set. See ElevenLabs Music API docs.",
                 }),
-                "output_format": (OUTPUT_FORMATS + MUSIC_EXTRA_OUTPUT_FORMATS, {
+                "output_format": (MUSIC_OUTPUT_FORMATS, {
                     "default": "mp3_44100_128",
-                    "tooltip": _TT_OUTPUT_FMT,
+                    "tooltip": _TT_OUTPUT_FMT + " 'auto' lets the API choose (mp3_48000_192 for v2 models).",
                 }),
                 "finetune_id": ("STRING", {
                     "default": "",
@@ -1641,6 +1691,7 @@ class ElevenLabsPro_Music(InputCacheMixin):
                     "default": "",
                     "tooltip": "Lyrics to use for the generation (max 4000 characters). Prompt mode only.",
                 }),
+                "enable_logging": ("BOOLEAN", {"default": True, "tooltip": _TT_ENABLE_LOGGING}),
             },
         }
 
@@ -1649,7 +1700,7 @@ class ElevenLabsPro_Music(InputCacheMixin):
     FUNCTION = "generate"
     CATEGORY = f"{CATEGORY_BASE}/Music"
 
-    def generate(self, api_key, prompt, model="music_v1",
+    def generate(self, api_key, prompt, model="music_v2_5",
                  duration_seconds=30.0, seed=0,
                  force_instrumental=False,
                  respect_sections_durations=True,
@@ -1659,7 +1710,7 @@ class ElevenLabsPro_Music(InputCacheMixin):
                  output_format="mp3_44100_128",
                  finetune_id="", finetune_strength=1.0,
                  use_phonetic_names=False, generation_mode="default",
-                 lyrics_text=""):
+                 lyrics_text="", enable_logging=True):
 
         has_plan = bool(composition_plan and composition_plan.strip())
         if not has_plan and (not prompt or not prompt.strip()):
@@ -1700,12 +1751,16 @@ class ElevenLabsPro_Music(InputCacheMixin):
             if finetune_strength != 1.0:
                 body["finetune_strength"] = finetune_strength
 
+        params = {"output_format": output_format}
+        if not enable_logging:
+            params["enable_logging"] = "false"
+
         resp = api_post(
             f"{ELEVENLABS_API_BASE}/v1/music",
             key,
             timeout=600,
             json=body,
-            params={"output_format": output_format},
+            params=params,
             headers=api_headers(key),
         )
         check_response(resp, api_key=key)
@@ -1732,7 +1787,7 @@ class ElevenLabsPro_MusicPlan(InputCacheMixin):
                 }),
             },
             "optional": {
-                "model": (MUSIC_MODELS, {"default": "music_v1"}),
+                "model": (MUSIC_MODELS, {"default": "music_v2_5"}),
                 "duration_seconds": ("FLOAT", {
                     "default": 0.0, "min": 0.0, "max": MUSIC_MAX_SECONDS, "step": 1.0,
                     "tooltip": f"Length of the plan in seconds (3 - {int(MUSIC_MAX_SECONDS)}). 0 = let the model choose.",
@@ -1745,7 +1800,7 @@ class ElevenLabsPro_MusicPlan(InputCacheMixin):
     FUNCTION = "plan"
     CATEGORY = f"{CATEGORY_BASE}/Music"
 
-    def plan(self, api_key, prompt, model="music_v1", duration_seconds=0.0):
+    def plan(self, api_key, prompt, model="music_v2_5", duration_seconds=0.0):
         if not prompt or not prompt.strip():
             raise ValueError("Prompt is empty.")
         if duration_seconds and not (3.0 <= duration_seconds <= MUSIC_MAX_SECONDS):
@@ -1785,7 +1840,7 @@ class ElevenLabsPro_APIKey:
                 "api_key": ("STRING", {
                     "default": "",
                     "password": True,
-                    "tooltip": "Your ElevenLabs API key. Also checks ELEVENLABS_API_KEY env var as fallback.",
+                    "tooltip": "Your ElevenLabs API key. Leave blank to use the ELEVENLABS_API_KEY environment variable in the nodes that call ElevenLabs.",
                 }),
             },
         }
@@ -1798,13 +1853,11 @@ class ElevenLabsPro_APIKey:
     @classmethod
     def IS_CHANGED(cls, **kwargs):
         # Hash by key value (not by literal value to avoid leaking into PNG metadata)
-        import hashlib
         k = kwargs.get("api_key", "") or ""
         return hashlib.sha256(k.encode()).hexdigest()
 
     def passthrough(self, api_key):
-        key = get_api_key(api_key)
-        return (key,)
+        return (api_key.strip(),)
 
 
 class ElevenLabsPro_AccountInfo(AlwaysExecuteMixin):
@@ -2328,8 +2381,8 @@ class ElevenLabsPro_VoiceSettingsPreset:
 class ElevenLabsPro_SaveAudio:
     """Save AUDIO to disk under ComfyUI's output directory.
 
-    Sanitizes the filename (no .. or path separators) so a malicious
-    workflow can't write outside the output directory.
+    The subdirectory and filename prefix are sanitized and the final path
+    must stay inside the output directory.
     """
 
     @classmethod
@@ -2352,12 +2405,9 @@ class ElevenLabsPro_SaveAudio:
     CATEGORY = f"{CATEGORY_BASE}/Utils"
 
     def save(self, audio, filename_prefix="elevenlabs", format="wav", subdirectory=""):
-        try:
-            import folder_paths
-            out_root = folder_paths.get_output_directory()
-        except Exception:
-            # Fallback: ComfyUI conventional layout
-            out_root = os.path.abspath("output")
+        if format not in ("wav", "mp3", "flac", "ogg"):
+            raise ValueError(f"Unsupported format: {format}")
+        out_root = os.path.realpath(folder_paths.get_output_directory())
 
         # Sanitize subdirectory and filename to prevent traversal
         safe_sub = re.sub(r"[^A-Za-z0-9_\-/]", "_", (subdirectory or "").strip("/\\"))
@@ -2367,10 +2417,8 @@ class ElevenLabsPro_SaveAudio:
         if ".." in safe_sub or os.path.isabs(safe_sub):
             safe_sub = ""
 
-        out_dir = os.path.join(out_root, safe_sub) if safe_sub else out_root
-        out_dir = os.path.abspath(out_dir)
-        # Final containment check
-        if not out_dir.startswith(os.path.abspath(out_root)):
+        out_dir = _contained_path(os.path.join(out_root, safe_sub) if safe_sub else out_root)
+        if os.path.commonpath([out_dir, out_root]) != out_root:
             raise ValueError("subdirectory escapes the output directory.")
 
         os.makedirs(out_dir, exist_ok=True)
