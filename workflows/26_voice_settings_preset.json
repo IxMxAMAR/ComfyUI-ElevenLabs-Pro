@@ -74,7 +74,7 @@
       "type": "ElevenLabsPro_VoiceSettingsPreset",
       "pos": [
         460,
-        730
+        754
       ],
       "size": [
         320,
@@ -115,7 +115,7 @@
       ],
       "size": [
         320,
-        620
+        644
       ],
       "flags": {},
       "order": 4,
@@ -178,7 +178,8 @@
         false,
         true,
         "",
-        false
+        false,
+        -1.0
       ]
     },
     {
@@ -303,7 +304,7 @@
         435,
         -9,
         370,
-        948
+        972
       ],
       "color": "#3F789E",
       "font_size": 24,

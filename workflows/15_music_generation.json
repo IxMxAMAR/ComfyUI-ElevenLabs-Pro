@@ -44,7 +44,7 @@
       ],
       "size": [
         320,
-        688
+        712
       ],
       "flags": {},
       "order": 2,
@@ -76,7 +76,7 @@
       "widgets_values": [
         "",
         "Ambient piano with strings, melancholic mood, slow tempo",
-        "music_v1",
+        "music_v2_5",
         60.0,
         0,
         "randomize",
@@ -85,12 +85,13 @@
         false,
         false,
         "",
-        "mp3_44100_192",
+        "auto",
         "",
         1.0,
         false,
         "default",
-        ""
+        "",
+        true
       ]
     },
     {
@@ -159,7 +160,7 @@
         435,
         -9,
         370,
-        782
+        806
       ],
       "color": "#3F789E",
       "font_size": 24,
