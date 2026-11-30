@@ -150,3 +150,21 @@ def test_silence_audio_minimum_samples():
     """Even with a tiny duration we should return at least 1 sample."""
     s = silence_audio(0.0)
     assert s["waveform"].shape[-1] >= 1
+
+
+# --------- G.711 telephony formats ---------
+
+def test_ulaw_decodes_known_values():
+    out = audio_bytes_to_comfy(bytes([0xFF, 0x7F, 0x80, 0x00]), "ulaw_8000")
+    assert out["sample_rate"] == 8000
+    wf = out["waveform"]
+    assert wf.shape == (1, 1, 4)
+    vals = (wf[0, 0] * 32768).round().tolist()
+    assert vals == [0.0, 0.0, 32124.0, -32124.0]
+
+
+def test_alaw_decodes_known_values():
+    out = audio_bytes_to_comfy(bytes([0xD5, 0x55, 0xAA, 0x2A]), "alaw_8000")
+    assert out["sample_rate"] == 8000
+    vals = (out["waveform"][0, 0] * 32768).round().tolist()
+    assert vals == [8.0, -8.0, 32256.0, -32256.0]

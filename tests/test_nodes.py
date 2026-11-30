@@ -1,5 +1,6 @@
 """Node-level behavior tests — validation, IS_CHANGED, redaction, new utility nodes."""
 import json
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -180,7 +181,7 @@ def test_music_uses_music_length_ms_not_duration_seconds():
     body = captured["json"]
     assert body["music_length_ms"] == 30000
     assert "duration_seconds" not in body
-    assert body["model_id"] == "music_v1"
+    assert body["model_id"] == "music_v2_5"
 
 
 def test_music_accepts_composition_plan():
@@ -213,7 +214,7 @@ def test_music_max_duration_600():
 
 # --------- SFX API contract ---------
 
-def test_sfx_default_model_id_is_text_to_sound_v2():
+def test_sfx_default_model_id_is_text_to_sound_v3():
     sfx = nodes.ElevenLabsPro_SFX()
     fake_resp = MagicMock(status_code=200, content=b"FAKE_MP3")
     captured = {}
@@ -224,7 +225,7 @@ def test_sfx_default_model_id_is_text_to_sound_v2():
          patch("nodes.get_api_key", return_value="k"), \
          patch("nodes.audio_bytes_to_comfy", return_value={"waveform": torch.zeros(1, 1, 100), "sample_rate": 44100}):
         sfx.generate(api_key="k", text="thunder")
-    assert captured["json"]["model_id"] == "eleven_text_to_sound_v2"
+    assert captured["json"]["model_id"] == "eleven_text_to_sound_v3"
     assert captured["json"]["text"] == "thunder"
 
 
@@ -444,19 +445,73 @@ def test_voice_settings_preset_emits_valid_json():
 
 # --------- SaveAudio path safety ---------
 
+def _use_folders(monkeypatch, tmp_path):
+    for name in ("input", "output", "temp"):
+        (tmp_path / name).mkdir(exist_ok=True)
+        monkeypatch.setattr(
+            nodes.folder_paths, f"get_{name}_directory", lambda n=name: str(tmp_path / n), raising=False)
+
+
 def test_save_audio_rejects_path_traversal(tmp_path, monkeypatch):
     """subdirectory='../etc' must not write outside output dir."""
+    _use_folders(monkeypatch, tmp_path)
     n = nodes.ElevenLabsPro_SaveAudio()
-    monkeypatch.setattr(n, "save", n.save)  # ensure no patching weirdness
-    # Patch folder_paths to return tmp_path
-    import sys
-    fp = type(sys)("folder_paths")
-    fp.get_output_directory = lambda: str(tmp_path)
-    monkeypatch.setitem(__import__("sys").modules, "folder_paths", fp)
     audio = {"waveform": torch.zeros(1, 1, 100), "sample_rate": 22050}
-    # subdirectory with .. — should be sanitized
-    path = n.save(audio, filename_prefix="x", subdirectory="../../etc")
-    assert str(tmp_path) in path[0]
+    path = n.save(audio, filename_prefix="../x", subdirectory="../../etc")
+    out_root = os.path.realpath(tmp_path / "output")
+    assert os.path.commonpath([os.path.realpath(path[0]), out_root]) == out_root
+
+
+def test_save_audio_rejects_unknown_format(tmp_path, monkeypatch):
+    _use_folders(monkeypatch, tmp_path)
+    audio = {"waveform": torch.zeros(1, 1, 100), "sample_rate": 22050}
+    with pytest.raises(ValueError, match="Unsupported format"):
+        nodes.ElevenLabsPro_SaveAudio().save(audio, format="../../evil")
+
+
+def test_save_audio_rejects_symlink_escape(tmp_path, monkeypatch):
+    _use_folders(monkeypatch, tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / "output" / "link"
+    try:
+        os.symlink(outside, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    audio = {"waveform": torch.zeros(1, 1, 100), "sample_rate": 22050}
+    with pytest.raises(ValueError):
+        nodes.ElevenLabsPro_SaveAudio().save(audio, subdirectory="link")
+    assert not list(outside.iterdir())
+
+
+# --------- _contained_path ---------
+
+def test_contained_path_allows_comfy_folders_only(tmp_path, monkeypatch):
+    _use_folders(monkeypatch, tmp_path)
+    inside = tmp_path / "input" / "a.wav"
+    assert nodes._contained_path(str(inside)) == os.path.realpath(inside)
+    for bad in (tmp_path / "other" / "a.wav", tmp_path / "output" / ".." / "other", tmp_path / "output2" / "a"):
+        with pytest.raises(ValueError, match="inside ComfyUI's input, output or temp folder"):
+            nodes._contained_path(str(bad))
+
+
+# --------- API key node ---------
+
+def test_api_key_node_returns_only_widget_value(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "env-secret-key")
+    node = nodes.ElevenLabsPro_APIKey()
+    assert node.passthrough("") == ("",)
+    assert node.passthrough("  typed-key ") == ("typed-key",)
+    assert "env-secret-key" not in nodes.ElevenLabsPro_APIKey.IS_CHANGED(api_key="")
+
+
+def test_env_key_is_used_when_building_requests(monkeypatch):
+    import utils
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "env-secret-key")
+    assert utils.get_api_key("") == "env-secret-key"
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    with pytest.raises(ValueError):
+        utils.get_api_key("")
 
 
 # --------- Dialogue ---------
