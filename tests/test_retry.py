@@ -1,4 +1,4 @@
-"""HTTP retry / backoff / size-cap tests."""
+"""HTTP retry / backoff tests."""
 import io
 import time
 from unittest.mock import MagicMock, patch
@@ -8,10 +8,8 @@ import requests
 
 from shared.retry import (
     api_request_with_retry,
-    download_file,
     _get_retry_delay,
     _seekable_files,
-    DEFAULT_MAX_DOWNLOAD_BYTES,
 )
 from shared.errors import APITransientError, APIPermanentError
 
@@ -164,47 +162,18 @@ def test_get_retry_delay_clamped_to_max():
     assert delay == 10.0
 
 
-# --------- download_file ---------
+# --------- redirects ---------
 
-def test_download_file_streams_under_cap():
-    """Normal small download succeeds."""
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.headers = {}
-    fake_resp.iter_content = lambda chunk_size: [b"hello", b" world"]
-    fake_resp.raise_for_status = lambda: None
-    session = MagicMock()
-    session.get.return_value = fake_resp
-    data = download_file("http://x", session=session, max_bytes=100)
-    assert data == b"hello world"
+def test_requests_are_sent_without_following_redirects():
+    requester = MagicMock()
+    requester.request.return_value = MagicMock(status_code=200)
+    api_request_with_retry("GET", "https://api.example.com/x", session=requester)
+    assert requester.request.call_args.kwargs["allow_redirects"] is False
 
 
-def test_download_file_aborts_on_streamed_size():
-    """Should abort mid-stream if accumulated bytes exceed cap."""
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.headers = {}
-    # Each chunk is 100 bytes; cap is 250 → abort after 3rd chunk
-    fake_resp.iter_content = lambda chunk_size: [b"x" * 100, b"x" * 100, b"x" * 100, b"x" * 100]
-    fake_resp.raise_for_status = lambda: None
-    session = MagicMock()
-    session.get.return_value = fake_resp
-    with pytest.raises(APIPermanentError):
-        download_file("http://x", session=session, max_bytes=250)
-
-
-def test_download_file_rejects_content_length_over_cap():
-    """Should refuse before streaming when Content-Length exceeds cap."""
-    fake_resp = MagicMock()
-    fake_resp.status_code = 200
-    fake_resp.headers = {"Content-Length": "1000"}
-    fake_resp.raise_for_status = lambda: None
-    session = MagicMock()
-    session.get.return_value = fake_resp
-    with pytest.raises(APIPermanentError):
-        download_file("http://x", session=session, max_bytes=500)
-
-
-def test_download_file_default_cap_is_reasonable():
-    """Default cap is 500MB, not unbounded."""
-    assert DEFAULT_MAX_DOWNLOAD_BYTES == 500 * 1024 * 1024
+def test_redirect_response_is_an_error_not_a_success():
+    requester = MagicMock()
+    requester.request.return_value = MagicMock(status_code=302, headers={"Location": "https://evil.example/"})
+    with pytest.raises(APIPermanentError, match="redirect"):
+        api_request_with_retry("GET", "https://api.example.com/x", session=requester)
+    assert requester.request.call_count == 1
