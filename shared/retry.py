@@ -1,6 +1,5 @@
 """HTTP request helpers with exponential-backoff retry logic."""
 
-import io
 import random
 import time
 from email.utils import parsedate_to_datetime
@@ -10,15 +9,8 @@ import requests
 from requests.exceptions import ConnectionError as ReqConnectionError
 from requests.exceptions import Timeout as ReqTimeout
 from requests.exceptions import ChunkedEncodingError as ReqChunkedEncodingError
-from requests.exceptions import RequestException as ReqRequestException
 
 from .errors import APITransientError, APIPermanentError, parse_error_response
-
-
-# Hard cap on download size to prevent DoS / disk-fill from a malicious /
-# misconfigured response. 500 MB is well above any legitimate ElevenLabs
-# output (10-min WAV @ 48k stereo = ~110 MB).
-DEFAULT_MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024
 
 
 def _seekable_files(kwargs):
@@ -94,10 +86,16 @@ def api_request_with_retry(
             _seekable_files(kwargs)
 
         try:
-            response = requester.request(method, url, timeout=timeout, **kwargs)
+            response = requester.request(
+                method, url, timeout=timeout, allow_redirects=False, **kwargs
+            )
 
-            if response.status_code < 400:
+            if response.status_code < 300:
                 return response
+            if response.status_code < 400:
+                raise APIPermanentError(
+                    service_name, response.status_code, "Unexpected redirect from API."
+                )
 
             body = response.text
             error = parse_error_response(service_name, response.status_code, body)
@@ -170,66 +168,3 @@ def _get_retry_delay(
     # ±25% jitter to spread out retries from concurrent callers
     delay *= 0.75 + random.random() * 0.5
     return delay
-
-
-def download_file(
-    url: str,
-    *,
-    retries: int = 3,
-    timeout: float = 120,
-    chunk_size: int = 8192,
-    max_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES,
-    session: Optional[requests.Session] = None,
-) -> bytes:
-    """Download a file with retry logic and size cap.
-
-    Raises APIPermanentError if the response exceeds `max_bytes` (DoS guard).
-    Streams chunks with iter_content so we abort early instead of buffering
-    the entire body in memory before checking length.
-    """
-    last_error = None
-    requester = session or requests
-
-    for attempt in range(retries + 1):
-        try:
-            response = requester.get(url, stream=True, timeout=timeout)
-            response.raise_for_status()
-
-            # Respect Content-Length if present
-            content_length = response.headers.get("Content-Length")
-            if content_length is not None:
-                try:
-                    if int(content_length) > max_bytes:
-                        raise APIPermanentError(
-                            "download", 413,
-                            f"Response Content-Length {content_length} exceeds cap {max_bytes}",
-                        )
-                except ValueError:
-                    pass  # Malformed header — fall through to streaming check
-
-            buffer = io.BytesIO()
-            total = 0
-            for chunk in response.iter_content(chunk_size=chunk_size):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > max_bytes:
-                    raise APIPermanentError(
-                        "download", 413,
-                        f"Streamed response exceeded cap {max_bytes} bytes",
-                    )
-                buffer.write(chunk)
-            return buffer.getvalue()
-
-        except APIPermanentError:
-            # Don't retry size-cap or 4xx errors
-            raise
-        except ReqRequestException as exc:
-            last_error = exc
-            if attempt < retries:
-                time.sleep(2.0 * (2 ** attempt) * (0.75 + random.random() * 0.5))
-                continue
-
-    raise APITransientError(
-        "download", 0, f"Download failed after {retries + 1} attempts: {last_error}"
-    )

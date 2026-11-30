@@ -1,8 +1,4 @@
-"""Shared utilities for ComfyUI-AI-Suite.
-
-Re-exports everything so services can do:
-    from ...shared import tensor_to_base64, AlwaysExecuteMixin, api_request_with_retry
-"""
+"""Shared helpers: API errors, request retry, node mixins and audio/image conversions."""
 
 from .errors import (
     APIError,
@@ -15,18 +11,12 @@ from .errors import (
 
 from .retry import (
     api_request_with_retry,
-    download_file,
 )
 
 from .node_utils import (
     AlwaysExecuteMixin,
     InputCacheMixin,
     redact_secrets,
-)
-
-from .auth import (
-    BaseAPIKeyNode,
-    DualKeyAPIKeyNode,
 )
 
 from .conversions import (
@@ -50,14 +40,10 @@ __all__ = [
     "scrub_secrets",
     # retry
     "api_request_with_retry",
-    "download_file",
     # node_utils
     "AlwaysExecuteMixin",
     "InputCacheMixin",
     "redact_secrets",
-    # auth
-    "BaseAPIKeyNode",
-    "DualKeyAPIKeyNode",
     # conversions
     "tensor_to_pil",
     "pil_to_tensor",
