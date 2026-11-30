@@ -546,3 +546,13 @@ def test_node_display_names_match_classes():
     """Each registered class should have a display name."""
     for k in nodes.NODE_CLASS_MAPPINGS:
         assert k in nodes.NODE_DISPLAY_NAME_MAPPINGS, f"Missing display name for {k}"
+
+
+def test_contained_path_never_resolves_unc(monkeypatch):
+    seen = []
+    realpath = os.path.realpath
+    monkeypatch.setattr(os.path, "realpath", lambda p, *a, **k: seen.append(str(p)) or realpath(p, *a, **k))
+    for value in (r"\attacker.invalid\share\x.wav", "//attacker.invalid/share/x.wav"):
+        with pytest.raises(ValueError, match="input, output or temp folder"):
+            nodes._contained_path(value)
+    assert not any("attacker" in p for p in seen)

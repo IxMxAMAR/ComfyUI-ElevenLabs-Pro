@@ -138,14 +138,28 @@ CATEGORY_BASE = "ElevenLabs Pro"
 TELEPHONY_OUTPUT_FORMATS = OUTPUT_FORMATS + TELEPHONY_FORMATS
 
 
+def _within(path, roots):
+    path = os.path.normcase(path)
+    for root in roots:
+        root = os.path.normcase(root)
+        try:
+            if os.path.commonpath([path, root]) == root:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _contained_path(path):
-    """Resolve `path` and require it to be inside ComfyUI's input, output or temp folder."""
-    real = os.path.realpath(path)
-    for root in (folder_paths.get_input_directory(),
-                 folder_paths.get_output_directory(),
-                 folder_paths.get_temp_directory()):
-        root = os.path.realpath(root)
-        if os.path.commonpath([real, root]) == root:
+    """Resolve path and require it to be inside ComfyUI's input, output or temp folder."""
+    roots = (folder_paths.get_input_directory(), folder_paths.get_output_directory(),
+             folder_paths.get_temp_directory())
+    real_roots = [os.path.realpath(r) for r in roots]
+    # realpath opens the path on Windows, so check the plain path first: a UNC path must not reach its host
+    path = os.path.abspath(path)
+    if _within(path, [os.path.abspath(r) for r in roots] + real_roots):
+        real = os.path.realpath(path)
+        if _within(real, real_roots):
             return real
     raise ValueError("ElevenLabs Pro: path must be inside ComfyUI's input, output or temp folder")
 
