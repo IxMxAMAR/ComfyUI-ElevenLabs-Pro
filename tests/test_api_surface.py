@@ -614,7 +614,21 @@ def test_music_output_formats_match_api_enum():
     fmt = nodes.ElevenLabsPro_Music.INPUT_TYPES()["optional"]["output_format"][0]
     assert {"auto", "mp3_48000_128", "mp3_48000_192", "mp3_48000_240", "mp3_48000_320",
             "ulaw_8000", "alaw_8000"} <= set(fmt)
-    assert not [f for f in fmt if f.startswith("wav_")]
+    # the wav_* values saved workflows may use are requested as pcm_*, which /v1/music accepts
+    api_enum = {"auto", "mp3_48000_128", "mp3_48000_192", "mp3_48000_240", "mp3_48000_320", "mp3_22050_32",
+                "mp3_24000_48", "mp3_44100_32", "mp3_44100_64", "mp3_44100_96", "mp3_44100_128", "mp3_44100_192",
+                "pcm_8000", "pcm_16000", "pcm_22050", "pcm_24000", "pcm_32000", "pcm_44100", "pcm_48000",
+                "ulaw_8000", "alaw_8000", "opus_48000_32", "opus_48000_64", "opus_48000_96", "opus_48000_128",
+                "opus_48000_192"}
+    assert {"wav_8000", "wav_44100", "wav_48000"} <= set(fmt)
+    assert {"pcm_" + f[4:] if f.startswith("wav_") else f for f in fmt} <= api_enum
+
+
+def test_music_wav_format_is_requested_as_pcm():
+    with Capture() as cap:
+        nodes.ElevenLabsPro_Music().generate(api_key="k", prompt="x", output_format="wav_24000")
+    assert cap.kwargs["params"]["output_format"] == "pcm_24000"
+    assert cap.decoded_format == "pcm_24000"
 
 
 def test_music_enable_logging_flag():

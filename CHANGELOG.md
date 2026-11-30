@@ -22,9 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `eleven_sfx_v2` still loads and maps to v2).
 - **Music Generation / Music Composition Plan** default to `music_v2_5`
   (`music_v1` is deprecated).
-- **Music Generation** `output_format` now lists the formats the API accepts:
-  `auto`, mp3, pcm, opus, `ulaw_8000`, `alaw_8000`. The wav options are gone,
-  so saved workflows that selected one need another format.
+- **Music Generation** `output_format` adds `auto`, the mp3 48 kHz, opus,
+  `ulaw_8000` and `alaw_8000` formats. The API has no wav formats, so the wav
+  options are now requested as the matching pcm format; they used to fail.
 - `eleven_v4` accepts up to 100 000 characters per request.
 - **Text to Dialogue:** `use_pvc_as_ivc` is deprecated by ElevenLabs and no
   longer sent; use `clone_strength`.
