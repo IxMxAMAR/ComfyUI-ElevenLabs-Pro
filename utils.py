@@ -128,7 +128,7 @@ OUTPUT_FORMATS = [
 # 8 kHz G.711 telephony formats, accepted by SFX, Dialogue and Music
 TELEPHONY_FORMATS = ["ulaw_8000", "alaw_8000"]
 
-# /v1/music accepts no wav_* formats; "auto" lets the API choose
+# /v1/music accepts no wav_* formats; those entries are requested as pcm_*. "auto" lets the API choose
 MUSIC_OUTPUT_FORMATS = [
     "auto",
     "mp3_44100_192",
@@ -154,7 +154,7 @@ MUSIC_OUTPUT_FORMATS = [
     "opus_48000_96",
     "opus_48000_64",
     "opus_48000_32",
-] + TELEPHONY_FORMATS
+] + TELEPHONY_FORMATS + [f for f in OUTPUT_FORMATS if f.startswith("wav_")]
 
 # Formats that ComfyUI can decode into audio tensors
 DECODABLE_FORMATS = {

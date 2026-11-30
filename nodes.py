@@ -1682,7 +1682,7 @@ class ElevenLabsPro_Music(InputCacheMixin):
                 }),
                 "output_format": (MUSIC_OUTPUT_FORMATS, {
                     "default": "mp3_44100_128",
-                    "tooltip": _TT_OUTPUT_FMT + " 'auto' lets the API choose (mp3_48000_192 for v2 models).",
+                    "tooltip": _TT_OUTPUT_FMT + " 'auto' lets the API choose (mp3_48000_192 for v2 models). wav_* is requested as the matching pcm_* format.",
                 }),
                 "finetune_id": ("STRING", {
                     "default": "",
@@ -1765,6 +1765,8 @@ class ElevenLabsPro_Music(InputCacheMixin):
             if finetune_strength != 1.0:
                 body["finetune_strength"] = finetune_strength
 
+        if output_format.startswith("wav_"):
+            output_format = "pcm_" + output_format[4:]
         params = {"output_format": output_format}
         if not enable_logging:
             params["enable_logging"] = "false"
