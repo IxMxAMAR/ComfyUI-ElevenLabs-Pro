@@ -1,16 +1,33 @@
 """HTTP request helpers with exponential-backoff retry logic."""
 
 import random
+import ssl
 import time
 from email.utils import parsedate_to_datetime
 from typing import Optional
 
 import requests
 from requests.exceptions import ConnectionError as ReqConnectionError
+from requests.exceptions import ConnectTimeout as ReqConnectTimeout
 from requests.exceptions import Timeout as ReqTimeout
 from requests.exceptions import ChunkedEncodingError as ReqChunkedEncodingError
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError, ProxyError, SSLError
 
 from .errors import APITransientError, APIPermanentError, parse_error_response
+
+_MAYBE_BILLED = "The request may already have been processed and billed, so it was not sent again."
+
+
+def _never_sent(exc) -> bool:
+    """True if no connection was made (DNS failure, refused, connect timeout, bad certificate, proxy refusal)."""
+    if isinstance(exc, ReqConnectTimeout):
+        return True
+    reason = getattr(exc.args[0], "reason", None) if exc.args else None
+    if isinstance(reason, ProxyError):
+        reason = reason.original_error
+    if isinstance(reason, (NewConnectionError, ConnectTimeoutError)) or str(reason).startswith("Tunnel connection failed"):
+        return True
+    return isinstance(reason, SSLError) and isinstance(reason.args[0], ssl.SSLCertVerificationError)
 
 
 def _seekable_files(kwargs):
@@ -73,11 +90,16 @@ def api_request_with_retry(
     header in both seconds and HTTP-date format. Adds jitter to backoff
     to avoid thundering herd.
 
+    A POST is billed, so it is retried only on 429 / 503 or when no connection
+    was made. Any other transient failure may come after the server has already
+    accepted the request, and is raised at once.
+
     File-like objects in `files=` are seeked back to 0 before each retry
     so multipart uploads survive transient failures.
     """
     requester = session or requests
     last_error: Optional[Exception] = None
+    is_post = method.upper() == "POST"
 
     for attempt in range(max_retries + 1):
         # Reset file pointers before each attempt (not just retries —
@@ -101,6 +123,10 @@ def api_request_with_retry(
             error = parse_error_response(service_name, response.status_code, body)
 
             if response.status_code in transient_codes:
+                if is_post and response.status_code not in (429, 503):
+                    raise type(error)(
+                        service_name, response.status_code, f"{_MAYBE_BILLED} {error.detail}"
+                    )
                 last_error = error
                 if attempt < max_retries:
                     delay = _get_retry_delay(response, base_delay, attempt, max_delay)
@@ -114,6 +140,10 @@ def api_request_with_retry(
             ReqTimeout,
             ReqChunkedEncodingError,
         ) as exc:
+            if is_post and not _never_sent(exc):
+                raise APITransientError(
+                    service_name, 0, f"{_MAYBE_BILLED} Connection error: {exc}"
+                ) from exc
             last_error = APITransientError(
                 service_name, 0, f"Connection error: {exc}"
             )

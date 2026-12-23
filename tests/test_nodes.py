@@ -1,6 +1,8 @@
 """Node-level behavior tests — validation, IS_CHANGED, redaction, new utility nodes."""
+import copy
 import json
 import os
+import pickle
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -8,7 +10,7 @@ import torch
 
 import nodes
 import utils
-from utils import redact_account_pii
+from utils import check_key, redact_account_pii, typed_key
 
 
 # --------- VoiceSelector ---------
@@ -501,8 +503,30 @@ def test_api_key_node_returns_only_widget_value(monkeypatch):
     monkeypatch.setenv("ELEVENLABS_API_KEY", "env-secret-key")
     node = nodes.ElevenLabsPro_APIKey()
     assert node.passthrough("") == ("",)
-    assert node.passthrough("  typed-key ") == ("typed-key",)
+    (key,) = node.passthrough("  typed-key ")
+    assert utils.get_api_key(key) == "typed-key"
+    assert utils.get_api_key(node.passthrough(key)[0]) == "typed-key"
     assert "env-secret-key" not in nodes.ElevenLabsPro_APIKey.IS_CHANGED(api_key="")
+
+
+def test_linked_api_key_never_shows_up_as_text():
+    """A workflow can link the key node into any text input."""
+    (key,) = nodes.ElevenLabsPro_APIKey().passthrough("typed-key")
+    seen = [str(key), repr(key), f"{key}", "%s" % key, key + "x", key.strip(), json.dumps({"k": key})]
+    assert not any("typed-key" in s for s in seen)
+
+
+@pytest.mark.parametrize("bad", ["sk_abc\nX", "sk_abc\rX", "sk_abc\x00X", "sk_abcé"])
+def test_malformed_key_is_rejected_without_showing_it(bad):
+    with pytest.raises(ValueError) as e:
+        utils.get_api_key(bad)
+    assert "sk_abc" not in str(e.value)
+
+
+def test_account_info_leaves_out_key_preview_and_referral_fields():
+    raw = {"xi_api_key_preview": "sk_12", "workspace_id": "w", "referral_link_code": "r",
+           "partnerstack_partner_default_link": "https://x", "subscription": {"tier": "creator"}}
+    assert redact_account_pii(raw) == {"subscription": {"tier": "creator"}}
 
 
 def test_env_key_is_used_when_building_requests(monkeypatch):
@@ -556,3 +580,25 @@ def test_contained_path_never_resolves_unc(monkeypatch):
         with pytest.raises(ValueError, match="input, output or temp folder"):
             nodes._contained_path(value)
     assert not any("attacker" in p for p in seen)
+
+
+def test_format_strings_and_copies_do_not_reach_the_key():
+    """Format Text nodes evaluate "{a._api_key}" on whatever is linked to them."""
+    key = utils.ApiKey("hidden-value")
+    for template in ("{a._api_key}", "{a.__dict__}", "{a.__dict__[_api_key]}"):
+        with pytest.raises(AttributeError):
+            template.format(a=key)
+    with pytest.raises(TypeError):
+        vars(key)
+    assert typed_key(copy.copy(key)) == typed_key(copy.deepcopy([key])[0]) == "hidden-value"
+    assert b"hidden-value" not in pickle.dumps(key)
+    with pytest.raises(ValueError, match="directly"):
+        check_key(str(key), "Test")
+
+
+@pytest.mark.parametrize("node", [nodes.ElevenLabsPro_GetVoiceByName, nodes.ElevenLabsPro_FetchVoices])
+def test_voice_lookups_do_not_rerun_paid_nodes(node):
+    """NaN from a lookup becomes part of the cache key of every node after it."""
+    assert node.IS_CHANGED(api_key="k") == node.IS_CHANGED(api_key="k", force_refresh=False) == ""
+    refreshed = node.IS_CHANGED(api_key="k", force_refresh=True)
+    assert refreshed != refreshed

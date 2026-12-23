@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] — 2026-12-23
+
+### Added
+
+- **`eleven_voice_changer_v2`** in Speech to Speech, with speech / singing mode, pitch, accent,
+  melody and cadence controls. It is the default for new nodes; saved workflows keep their model.
+- **`eleven_v4_turbo`** in the text-to-speech nodes.
+- **`eleven_ttv_v4`** in Voice Design, and a `model` input on Voice Remix.
+
+### Changed
+
+- Voice Design with `eleven_ttv_v4` leaves out `loudness` and keeps `guidance_scale` within 2.5-7.5,
+  the range the API accepts for that model.
+- Requests that generate or upload something are retried only on HTTP 429 or 503, or when no
+  connection could be made. After a timeout, a dropped connection or HTTP 500, 502 or 504 the node
+  stops and says the request may already have been billed; it used to send it up to 4 times.
+
+### Fixed
+
+- Get Voice By Name and Fetch Voices no longer make every node after them run, and bill, again on
+  each queue. They run again when an input changes, or on every queue with `force_refresh` on.
+- Music Generation sends `seed` only with a `composition_plan`. The API doesn't accept it together
+  with a prompt.
+- Text to Dialogue prints a warning when a line has text but no `voice_id`. It is left out, as before.
+
+### Security
+
+- The API Key node hands the key only to `api_key` inputs. Anything else it is linked to (a text
+  input, a file name, a preview) gets a placeholder text, so linking it there by mistake doesn't
+  expose the key. Still, only type keys into workflows you trust.
+  Nodes from other authors get the placeholder even in an `api_key` input: type the key into those
+  nodes, or use their own key node or environment variable.
+  If you connect this node to nodes from another IxMxAMAR pack, update that pack too:
+  API Toolkit 1.9.0, NanoBanana2 2.9.0, Kling-Direct 2.4.0, NanoBanana FaceSwap 0.6.0.
+- Account Info also leaves out the API key preview, workspace ID and referral fields.
+- A malformed key is rejected without appearing in the error message.
+
 ## [2.4.0] — 2026-11-30
 
 ### Changed

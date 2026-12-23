@@ -54,6 +54,7 @@ try:
         VOICE_OPTIONS,
         VOICE_MAP,
         V3_AUDIO_TAGS,
+        protect_key,
         get_api_key,
         api_headers,
         api_post,
@@ -90,6 +91,7 @@ except ImportError:
     VOICE_OPTIONS,
     VOICE_MAP,
     V3_AUDIO_TAGS,
+    protect_key,
     get_api_key,
     api_headers,
     api_post,
@@ -239,11 +241,10 @@ class ElevenLabsPro_VoiceSelector:
         return (vid,)
 
 
-class ElevenLabsPro_FetchVoices(AlwaysExecuteMixin):
+class ElevenLabsPro_FetchVoices:
     """Fetch all voices from your ElevenLabs account (library + cloned + generated).
 
-    AlwaysExecute is intentional here — fetching is cheap and cache-aware
-    inside utils.fetch_all_voices (5-min LRU).
+    Runs again when an input changes, or on every queue with force_refresh on.
     """
 
     @classmethod
@@ -265,7 +266,7 @@ class ElevenLabsPro_FetchVoices(AlwaysExecuteMixin):
                 "gender": (["any", "male", "female", "nonbinary"], {"default": "any"}),
                 "force_refresh": ("BOOLEAN", {
                     "default": False,
-                    "tooltip": "Bypass voice cache and fetch fresh from API.",
+                    "tooltip": "Bypass voice cache and fetch fresh from API on every queue. Nodes after this one run again too.",
                 }),
             },
         }
@@ -274,6 +275,11 @@ class ElevenLabsPro_FetchVoices(AlwaysExecuteMixin):
     RETURN_NAMES = ("voices_json", "voice_id_list", "count",)
     FUNCTION = "fetch"
     CATEGORY = f"{CATEGORY_BASE}/Voice"
+
+    @classmethod
+    def IS_CHANGED(cls, force_refresh=False, **kwargs):
+        # NaN would also re-run, and re-bill, every paid node after this one.
+        return float("nan") if force_refresh else ""
 
     def fetch(self, api_key, search="", category="all", gender="any", force_refresh=False):
         key = get_api_key(api_key)
@@ -300,7 +306,7 @@ class ElevenLabsPro_FetchVoices(AlwaysExecuteMixin):
         return (voices_json, id_list, len(voices),)
 
 
-class ElevenLabsPro_GetVoiceByName(AlwaysExecuteMixin):
+class ElevenLabsPro_GetVoiceByName:
     """Look up a single voice_id by (case-insensitive) name. Convenience over FetchVoices."""
 
     @classmethod
@@ -312,7 +318,10 @@ class ElevenLabsPro_GetVoiceByName(AlwaysExecuteMixin):
             },
             "optional": {
                 "match_mode": (["exact", "contains", "starts_with"], {"default": "contains"}),
-                "force_refresh": ("BOOLEAN", {"default": False}),
+                "force_refresh": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Look the voice up again on every queue. Nodes after this one run again too.",
+                }),
             },
         }
 
@@ -320,6 +329,11 @@ class ElevenLabsPro_GetVoiceByName(AlwaysExecuteMixin):
     RETURN_NAMES = ("voice_id", "matched_name",)
     FUNCTION = "lookup"
     CATEGORY = f"{CATEGORY_BASE}/Voice"
+
+    @classmethod
+    def IS_CHANGED(cls, force_refresh=False, **kwargs):
+        # NaN would also re-run, and re-bill, every paid node after this one.
+        return float("nan") if force_refresh else ""
 
     def lookup(self, api_key, name, match_mode="contains", force_refresh=False):
         key = get_api_key(api_key)
@@ -501,7 +515,7 @@ class ElevenLabsPro_VoiceDesign(InputCacheMixin):
                 }),
                 "model": (VOICE_DESIGN_MODELS, {
                     "default": "eleven_multilingual_ttv_v2",
-                    "tooltip": "Voice design model. eleven_ttv_v3 is the only one that accepts reference_audio.",
+                    "tooltip": "Voice design model. eleven_ttv_v3 and eleven_ttv_v4 accept reference_audio.",
                 }),
                 "auto_generate_text": ("BOOLEAN", {
                     "default": False,
@@ -509,11 +523,11 @@ class ElevenLabsPro_VoiceDesign(InputCacheMixin):
                 }),
                 "loudness": ("FLOAT", {
                     "default": 0.5, "min": -1.0, "max": 1.0, "step": 0.01,
-                    "tooltip": "Volume of the generated voice. -1 = quietest, 1 = loudest, 0 is roughly -24 LUFS.",
+                    "tooltip": "Volume of the generated voice. -1 = quietest, 1 = loudest, 0 is roughly -24 LUFS. Not sent for eleven_ttv_v4.",
                 }),
                 "guidance_scale": ("FLOAT", {
                     "default": 5.0, "min": 0.0, "max": 100.0, "step": 0.5,
-                    "tooltip": "How closely the voice follows the description. High values can sound robotic.",
+                    "tooltip": "How closely the voice follows the description. High values can sound robotic. eleven_ttv_v4 is limited to 2.5-7.5.",
                 }),
                 "seed": ("INT", {
                     "default": 0, "min": 0, "max": 2147483647,
@@ -524,7 +538,7 @@ class ElevenLabsPro_VoiceDesign(InputCacheMixin):
                     "tooltip": "Expand a short description into a more detailed one before generating.",
                 }),
                 "reference_audio": ("AUDIO", {
-                    "tooltip": "Reference voice to design from. Only supported with eleven_ttv_v3.",
+                    "tooltip": "Reference voice to design from. Only supported with eleven_ttv_v3 and eleven_ttv_v4.",
                 }),
                 "prompt_strength": ("FLOAT", {
                     "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01,
@@ -545,6 +559,9 @@ class ElevenLabsPro_VoiceDesign(InputCacheMixin):
         if not voice_description or not voice_description.strip():
             raise ValueError("Voice description is required.")
 
+        if model == "eleven_ttv_v4":
+            loudness = 0.5  # unsupported; the default is never sent
+            guidance_scale = min(max(guidance_scale, 2.5), 7.5)
         body = _preview_body(text, auto_generate_text, loudness, guidance_scale, 5.0, seed)
         body["voice_description"] = voice_description.strip()
         if model != "eleven_multilingual_ttv_v2":
@@ -603,15 +620,19 @@ class ElevenLabsPro_VoiceRemix(InputCacheMixin):
                 }),
                 "loudness": ("FLOAT", {
                     "default": 0.5, "min": -1.0, "max": 1.0, "step": 0.01,
-                    "tooltip": "Volume of the generated voice. -1 = quietest, 1 = loudest, 0 is roughly -24 LUFS.",
+                    "tooltip": "Volume of the generated voice. -1 = quietest, 1 = loudest, 0 is roughly -24 LUFS. Not sent for eleven_ttv_v4.",
                 }),
                 "guidance_scale": ("FLOAT", {
                     "default": 2.0, "min": 0.0, "max": 100.0, "step": 0.5,
-                    "tooltip": "How closely the remix follows the description. High values can sound robotic.",
+                    "tooltip": "How closely the remix follows the description. High values can sound robotic. Not sent for eleven_ttv_v4.",
                 }),
                 "seed": ("INT", {
                     "default": 0, "min": 0, "max": 2147483647,
                     "tooltip": "Same seed with the same inputs produces the same voice. 0 = random.",
+                }),
+                "model": (["eleven_ttv_v3", "eleven_ttv_v4"], {
+                    "default": "eleven_ttv_v3",
+                    "tooltip": "Remix model. eleven_ttv_v4 does not use loudness or guidance_scale.",
                 }),
             },
         }
@@ -622,13 +643,17 @@ class ElevenLabsPro_VoiceRemix(InputCacheMixin):
     CATEGORY = f"{CATEGORY_BASE}/Voice"
 
     def remix(self, api_key, voice_id, voice_description, text, preview_index=0,
-              auto_generate_text=False, loudness=0.5, guidance_scale=2.0, seed=0):
+              auto_generate_text=False, loudness=0.5, guidance_scale=2.0, seed=0, model="eleven_ttv_v3"):
         voice_id = validate_path_id(voice_id)
         if not voice_description or not voice_description.strip():
             raise ValueError("Voice description is required.")
 
         body = _preview_body(text, auto_generate_text, loudness, guidance_scale, 2.0, seed)
         body["voice_description"] = voice_description.strip()
+        if model == "eleven_ttv_v4":
+            body["model_id"] = model
+            body.pop("loudness", None)
+            body.pop("guidance_scale", None)
 
         key = get_api_key(api_key)
         resp = api_post(
@@ -1055,7 +1080,7 @@ class ElevenLabsPro_STS(InputCacheMixin):
                 "api_key": ("STRING", {"default": "", "password": True}),
                 "audio": ("AUDIO",),
                 "voice_id": ("STRING", {"default": "", "tooltip": "Target voice ID."}),
-                "model": (STS_MODELS, {"default": "eleven_multilingual_sts_v2"}),
+                "model": (STS_MODELS, {"default": "eleven_voice_changer_v2"}),
             },
             "optional": {
                 "stability": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01, "tooltip": _TT_STABILITY}),
@@ -1067,6 +1092,33 @@ class ElevenLabsPro_STS(InputCacheMixin):
                 "seed": ("INT", {"default": 0, "min": 0, "max": 4294967295, "tooltip": _TT_SEED}),
                 "remove_background_noise": ("BOOLEAN", {"default": False}),
                 "enable_logging": ("BOOLEAN", {"default": True, "tooltip": _TT_ENABLE_LOGGING}),
+                "voice_changer_mode": (["speech", "singing"], {
+                    "default": "speech",
+                    "tooltip": "eleven_voice_changer_v2 only. singing keeps the sung key.",
+                }),
+                "pitch_shift_semitones": ("FLOAT", {
+                    "default": 0.0, "min": -24.0, "max": 24.0, "step": 1.0,
+                    "tooltip": "eleven_voice_changer_v2, singing mode only. Transposes the output by this many semitones.",
+                }),
+                "accent_strength": ("FLOAT", {
+                    "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01,
+                    "tooltip": "eleven_voice_changer_v2, speech mode only. 0 = your own accent, 1 = full accent of the target voice or target_accent.",
+                }),
+                "target_accent": ([
+                    "none", "american", "british", "australian", "canadian",
+                    "indian", "nigerian", "scottish", "south_african",
+                ], {
+                    "default": "none",
+                    "tooltip": "eleven_voice_changer_v2, speech mode only. Accent applied at accent_strength instead of the target voice's own.",
+                }),
+                "melody_strength": ("FLOAT", {
+                    "default": -1.0, "min": -1.0, "max": 1.0, "step": 0.01,
+                    "tooltip": "eleven_voice_changer_v2, speech mode only. Intonation: 0 = yours, 1 = the target voice's. -1 = not sent.",
+                }),
+                "cadence_strength": ("FLOAT", {
+                    "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01,
+                    "tooltip": "eleven_voice_changer_v2, speech mode only. Moves timing toward the target voice's pace; changes the output duration.",
+                }),
             },
         }
 
@@ -1078,7 +1130,9 @@ class ElevenLabsPro_STS(InputCacheMixin):
     def transform(self, api_key, audio, voice_id, model,
                   stability=0.5, similarity_boost=0.75, style=0.0, speed=1.0,
                   use_speaker_boost=True, output_format="mp3_44100_128",
-                  seed=0, remove_background_noise=False, enable_logging=True):
+                  seed=0, remove_background_noise=False, enable_logging=True,
+                  voice_changer_mode="speech", pitch_shift_semitones=0.0, accent_strength=0.0,
+                  target_accent="none", melody_strength=-1.0, cadence_strength=0.0):
 
         voice_id = validate_path_id(voice_id)
         key = get_api_key(api_key)
@@ -1100,6 +1154,20 @@ class ElevenLabsPro_STS(InputCacheMixin):
             data["remove_background_noise"] = "true"
         if seed > 0:
             data["seed"] = str(seed)
+        if model == "eleven_voice_changer_v2":
+            if voice_changer_mode == "singing":
+                data["voice_changer_mode"] = voice_changer_mode
+                if pitch_shift_semitones != 0.0:
+                    data["pitch_shift_semitones"] = str(pitch_shift_semitones)
+            else:
+                if accent_strength > 0.0:
+                    data["accent_strength"] = str(accent_strength)
+                if target_accent != "none":
+                    data["target_accent"] = target_accent
+                if melody_strength >= 0.0:
+                    data["melody_strength"] = str(melody_strength)
+                if cadence_strength > 0.0:
+                    data["cadence_strength"] = str(cadence_strength)
 
         params = {"output_format": output_format}
         if not enable_logging:
@@ -1538,10 +1606,12 @@ class ElevenLabsPro_Dialogue(InputCacheMixin):
             all_pairs.append((t, v))
 
         total_chars = 0
-        for text, vid in all_pairs:
+        for i, (text, vid) in enumerate(all_pairs, 1):
             if text and text.strip() and vid and vid.strip():
                 inputs.append({"text": text.strip(), "voice_id": vid.strip()})
                 total_chars += len(text.strip())
+            elif text and text.strip():
+                print("[ElevenLabs Pro] WARNING: text%d has no voice_id and is left out of the dialogue." % i)
 
         if not inputs:
             raise ValueError("At least one text + voice_id pair is required.")
@@ -1657,7 +1727,7 @@ class ElevenLabsPro_Music(InputCacheMixin):
                 }),
                 "seed": ("INT", {
                     "default": 0, "min": 0, "max": 4294967295,
-                    "tooltip": _TT_SEED + " The API accepts a seed only with composition_plan, not with a prompt.",
+                    "tooltip": _TT_SEED + " Sent only with composition_plan; the API takes no seed with a prompt.",
                 }),
                 "force_instrumental": ("BOOLEAN", {
                     "default": False,
@@ -1748,6 +1818,8 @@ class ElevenLabsPro_Music(InputCacheMixin):
             except json.JSONDecodeError as exc:
                 raise ValueError(f"composition_plan is not valid JSON: {exc}")
             body["respect_sections_durations"] = bool(respect_sections_durations)
+            if seed > 0:
+                body["seed"] = seed
         else:
             body["prompt"] = prompt.strip()
             body["music_length_ms"] = int(round(duration_seconds * 1000))
@@ -1758,8 +1830,6 @@ class ElevenLabsPro_Music(InputCacheMixin):
                 body["generation_mode"] = generation_mode
             if lyrics_text and lyrics_text.strip():
                 body["lyrics_text"] = lyrics_text.strip()
-        if seed > 0:
-            body["seed"] = seed
         if finetune_id and finetune_id.strip():
             body["finetune_id"] = finetune_id.strip()
             if finetune_strength != 1.0:
@@ -1847,7 +1917,7 @@ class ElevenLabsPro_MusicPlan(InputCacheMixin):
 # ============================================================
 
 class ElevenLabsPro_APIKey:
-    """Store your ElevenLabs API key. Connect to other ElevenLabs nodes."""
+    """Store your ElevenLabs API key. Connect it to the api_key input of other ElevenLabs nodes."""
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -1873,7 +1943,7 @@ class ElevenLabsPro_APIKey:
         return hashlib.sha256(k.encode()).hexdigest()
 
     def passthrough(self, api_key):
-        return (api_key.strip(),)
+        return (protect_key(api_key),)
 
 
 class ElevenLabsPro_AccountInfo(AlwaysExecuteMixin):

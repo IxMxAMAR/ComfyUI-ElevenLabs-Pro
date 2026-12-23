@@ -2,7 +2,8 @@
 ElevenLabs API client -- constants, voice cache, API helpers, audio conversion.
 
 All HTTP calls go through shared.retry.api_request_with_retry for automatic
-exponential-backoff on transient errors (429 / 5xx). Multipart file pointers
+exponential-backoff on transient errors (429 / 5xx; a POST only when it can't
+have been processed yet). Multipart file pointers
 are seeked back to 0 between attempts so retries don't send empty bodies.
 
 Secrets are scrubbed from error messages before they propagate to ComfyUI
@@ -36,6 +37,7 @@ ELEVENLABS_API_BASE = "https://api.elevenlabs.io"
 # Verified from /v1/models endpoint. See README for character limits.
 TTS_MODELS = [
     "eleven_v4",                  # Most expressive, 90+ languages
+    "eleven_v4_turbo",            # Expressive, real-time
     "eleven_v3",                  # Expressive, supports v3 audio tags
     "eleven_multilingual_v2",     # Stable multilingual, ~32 languages
     "eleven_flash_v2_5",          # Fast multilingual (lowest latency)
@@ -54,6 +56,7 @@ TTS_MODELS_REQUIRING_LANGUAGE = {
 TTS_MODELS_NORMALIZATION_OFF = {"eleven_v3"}
 
 STS_MODELS = [
+    "eleven_voice_changer_v2",
     "eleven_multilingual_sts_v2",
     "eleven_english_sts_v2",
 ]
@@ -89,6 +92,7 @@ DIALOGUE_MODELS = [
 VOICE_DESIGN_MODELS = [
     "eleven_multilingual_ttv_v2",
     "eleven_ttv_v3",
+    "eleven_ttv_v4",
 ]
 
 # Per-endpoint max durations (seconds)
@@ -263,6 +267,7 @@ VOICE_MAP = {
 # Model character limits
 _MODEL_CHAR_LIMITS = {
     "eleven_v4": 100000,
+    "eleven_v4_turbo": 100000,
     "eleven_v3": 5000,
     "eleven_multilingual_v2": 10000,
     "eleven_flash_v2_5": 40000,
@@ -319,18 +324,70 @@ def _cache_get(key: str):
 # ============================================================
 
 
+_KEY_PLACEHOLDER = "<API key: only IxMxAMAR nodes can read it here>"
+
+
+class ApiKey(str):
+    """A typed API key on its way to an api_key input.
+
+    The text is only a placeholder, so linking it into a prompt, a file name or a preview
+    shows that instead of the key. typed_key() reads the key where a request is built.
+    """
+
+    def __new__(cls, key: str):
+        self = super().__new__(cls, _KEY_PLACEHOLDER)
+        self._api_key = key
+        return self
+
+    def __getattribute__(self, name):
+        # A format string such as "{a._api_key}" must not reach the key.
+        if name in ("_api_key", "__dict__"):
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __reduce_ex__(self, protocol):
+        return str, (str(self),)
+
+
+def typed_key(value) -> str:
+    """Return the key behind an ApiKey, or a plain string as typed, stripped."""
+    try:
+        value = object.__getattribute__(value, "_api_key")
+    except AttributeError:
+        pass
+    return (value or "").strip()
+
+
+def check_key(key: str, service: str) -> str:
+    """Return key, or raise without quoting it if it can't be sent in an HTTP header."""
+    if key == _KEY_PLACEHOLDER:
+        raise ValueError(f"Connect the {service} API key node directly to this input, or type the key here.")
+    if not (key.isascii() and key.isprintable()):
+        raise ValueError(f"The {service} API key contains a line break or another invalid character.")
+    return key
+
+
+def protect_key(value):
+    """Return a typed key as an ApiKey, or "" if nothing was typed."""
+    key = typed_key(value)
+    return ApiKey(key) if key else ""
+
+
 def get_api_key(api_key_input: str = "") -> str:
     """Resolve the key to send: the node's value, else ELEVENLABS_API_KEY.
 
     Only call this where a request to ELEVENLABS_API_BASE is built; the result
     must never be returned from a node.
     """
-    key = api_key_input.strip() if api_key_input else ""
+    key = typed_key(api_key_input) or os.environ.get("ELEVENLABS_API_KEY", "").strip()
     if key:
-        return key
-    key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-    if key:
-        return key
+        return check_key(key, "ElevenLabs")
     raise ValueError(
         "ElevenLabs API key required: enter it in the node's api_key field "
         "or set ELEVENLABS_API_KEY."
@@ -388,7 +445,7 @@ def _scrub_and_reraise(exc, api_key):
 
 
 def api_post(url: str, api_key: str, timeout: float = 300, **kwargs) -> "requests.Response":
-    """POST with retry logic. Accepts the same kwargs as requests
+    """POST, retried only when the request can't have been billed. Accepts the same kwargs as requests
     (json, data, files, params, headers).
 
     Scrubs the api_key from any error message before raising so the key
@@ -708,6 +765,8 @@ _PII_KEYS_REDACT = {
     "xi_api_key", "api_key", "first_name", "last_name", "email",
     "stripe_customer_id", "subscription_id", "phone_number",
     "billing_address", "billing_email", "user_id",
+    "xi_api_key_preview", "workspace_id", "referral_link_code",
+    "partnerstack_partner_default_link",
 }
 
 

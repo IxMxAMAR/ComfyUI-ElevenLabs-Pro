@@ -3,7 +3,7 @@
 Full-featured ElevenLabs API integration for ComfyUI. **30 nodes**: TTS,
 Speech-to-Speech, Sound Effects, Music, Voice Cloning / Design / Remix,
 Multi-speaker Dialogue, Speech-to-Text, Forced Alignment, Audio Isolation —
-plus 11 pure-Python audio utility nodes (subtitle export, concat, normalize,
+plus 10 pure-Python utility nodes (subtitle export, concat, normalize,
 trim, channels, save, cost estimator, …).
 
 ## Install
@@ -21,10 +21,11 @@ Then restart ComfyUI.
 Set the `ELEVENLABS_API_KEY` environment variable, or paste your key into
 the `api_key` field of a node or of the `ElevenLabs Pro - API Key` node.
 When a node's key is blank, the environment variable is used and is sent
-only to `api.elevenlabs.io`. The API Key node outputs exactly what you typed
-into it, never the environment variable. Keys are scrubbed from any raised
-error message so they never end up in ComfyUI logs or saved workflow
-PNG metadata. To use a proxy, set `HTTPS_PROXY` before starting ComfyUI.
+only to `api.elevenlabs.io`. The API Key node passes the key only to the
+`api_key` inputs of IxMxAMAR packs; anything else it is linked to gets a
+placeholder text. It never outputs the environment variable. Keys are removed
+from raised error messages. ComfyUI saves typed keys in the workflow and in
+image metadata, so prefer the environment variable for anything you share. To use a proxy, set `HTTPS_PROXY` before starting ComfyUI.
 
 ## Nodes (30 total)
 
@@ -32,10 +33,10 @@ PNG metadata. To use a proxy, set `HTTPS_PROXY` before starting ComfyUI.
 | Node | Purpose |
 |------|---------|
 | `Voice Selector` | Pick a predefined voice OR pass a custom `voice_id`. |
-| `Fetch Voices` | List your account's voices (premade / cloned / generated / professional) with search + gender filter. Cached 5 min. |
-| `Get Voice By Name` | Look up a `voice_id` by name (exact / contains / starts-with). |
+| `Fetch Voices` | List your account's voices (premade / cloned / generated / professional) with search + gender filter. Runs again when an input changes (the voice list itself is cached for 5 minutes); with `force_refresh` on it is fetched on every queue. |
+| `Get Voice By Name` | Look up a `voice_id` by name (exact / contains / starts-with). The result is kept until an input changes; turn on `force_refresh` to look it up on every queue. |
 | `Voice Clone` | Instant voice clone from up to 8 audio samples. **`create=False` by default** — flip to True to actually upload (prevents accidental slot/credit burn on workflow re-queue). |
-| `Voice Design` | Generate 3 voice previews from a text description (`eleven_multilingual_ttv_v2` or `eleven_ttv_v3`, optional reference audio, loudness, guidance, seed). Returns all 3 IDs; pick one with `preview_index`. Sample text under 100 characters is auto-generated. |
+| `Voice Design` | Generate 3 voice previews from a text description (`eleven_multilingual_ttv_v2`, `eleven_ttv_v3` or `eleven_ttv_v4`, optional reference audio, loudness, guidance, seed). Returns all 3 IDs; pick one with `preview_index`. Sample text under 100 characters is auto-generated. |
 | `Voice Remix` | Remix an existing voice from a description of the changes. Same outputs as Voice Design. |
 | `Voice Create` | Save a designed or remixed preview as a permanent library voice (description of 20-1000 characters required). Also gated by `create=True`. |
 
@@ -83,13 +84,14 @@ PNG metadata. To use a proxy, set `HTTPS_PROXY` before starting ComfyUI.
 ### Config — 2 nodes
 | Node | Purpose |
 |------|---------|
-| `API Key` | Hold the key and pass it to other nodes. `password=True` masks it in the UI. Outputs only the value entered in the node. |
+| `API Key` | Hold the key and pass it to the `api_key` inputs of other nodes. `password=True` masks it in the UI. |
 | `Account Info` | Subscription tier + character usage. **PII-redacted by default** — email, name, billing IDs are stripped before being returned so saved workflows don't leak your identity. |
 
 ## Models
 
 ### TTS
 - `eleven_v4` — most expressive, 90+ languages (100 000 char limit)
+- `eleven_v4_turbo` — expressive, real-time (100 000 char limit)
 - `eleven_v3` — expressive, supports `[whispers]`/`[laughs]`/v3 tags (5 000 char limit, auto-forces normalization=off)
 - `eleven_multilingual_v2` (10 000 chars)
 - `eleven_flash_v2_5`, `eleven_turbo_v2_5` (40 000 chars, **require explicit language**)
@@ -101,13 +103,14 @@ PNG metadata. To use a proxy, set `HTTPS_PROXY` before starting ComfyUI.
 - `eleven_v3`, `eleven_v4`
 
 ### Speech-to-Speech
-- `eleven_multilingual_sts_v2`, `eleven_english_sts_v2`
+- `eleven_voice_changer_v2` (default; speech and singing, mode / pitch / accent / melody / cadence controls)
+- `eleven_multilingual_sts_v2`, `eleven_english_sts_v2` (deprecated)
 
 ### Speech-to-Text
 - `scribe_v2`, `scribe_v2_medical`, `scribe_v3` (`scribe_v1` was removed on 2026-07-09)
 
 ### Voice Design
-- `eleven_multilingual_ttv_v2`, `eleven_ttv_v3`
+- `eleven_multilingual_ttv_v2`, `eleven_ttv_v3`, `eleven_ttv_v4` (Voice Remix: `eleven_ttv_v3`, `eleven_ttv_v4`)
 
 ### SFX
 - `eleven_text_to_sound_v3`, `eleven_text_to_sound_v2` (deprecated; `eleven_sfx_v2` is kept as an alias of it)
@@ -132,17 +135,21 @@ back to `torchaudio`.
 
 ## Security
 
-This v2.1 release went through a top-to-bottom audit. Highlights:
+Highlights, most of them from the v2.1 audit:
 
-- **API key never leaks.** `scrub_secrets()` removes the key from every
-  raised exception, error message, and the IS_CHANGED hash (so the key
-  never enters workflow PNG metadata).
+- **API key stays out of errors.** `scrub_secrets()` removes the key from
+  every raised exception and error message, and it is left out of the
+  IS_CHANGED hash. A key typed into a node is still saved with the workflow
+  and in image metadata: use `ELEVENLABS_API_KEY` for anything you share.
 - **AccountInfo PII redacted.** Email, name, billing IDs stripped
   before returning. Uses `/v1/user/subscription` by default (no PII).
 - **VoiceClone / VoiceCreate require explicit `create=True`.** v2.0
   burned a voice slot on every queue prompt; v2.1 default is dry-run.
 - **All paid API nodes cache by input hash.** v2.0 used
   `IS_CHANGED = NaN` which forced every queue to re-bill the API.
+- **Paid requests are not repeated blindly.** They are retried only on
+  HTTP 429 / 503 or when no connection was made. After a timeout or a
+  dropped connection the node stops and says the request may have been billed.
 - **Download size cap (500 MB default).** No more OOM from a malicious
   endpoint.
 - **Multipart uploads survive retries.** File pointers reset to 0
@@ -157,7 +164,7 @@ cd ComfyUI/custom_nodes/ComfyUI-ElevenLabs-Pro
 python -m pytest tests/ -c pytest.ini
 ```
 
-**153 / 153 passing.** All HTTP mocked — no real ElevenLabs credits
+All HTTP is mocked — no real ElevenLabs credits
 consumed during testing.
 
 ## License

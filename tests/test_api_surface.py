@@ -76,7 +76,7 @@ def test_new_models_available():
     assert utils.SFX_MODELS[0] == "eleven_text_to_sound_v3"
     assert utils.MUSIC_MODELS[0] == "music_v2_5"
     assert {"music_v1", "music_v2", "music_v2_5"} <= set(utils.MUSIC_MODELS)
-    assert utils.VOICE_DESIGN_MODELS == ["eleven_multilingual_ttv_v2", "eleven_ttv_v3"]
+    assert utils.VOICE_DESIGN_MODELS == ["eleven_multilingual_ttv_v2", "eleven_ttv_v3", "eleven_ttv_v4"]
 
 
 def test_defaults_unchanged():
@@ -579,12 +579,19 @@ def test_music_plan_request_has_no_prompt_only_fields():
         nodes.ElevenLabsPro_Music().generate(
             api_key="k", prompt="ignored", composition_plan=json.dumps(plan),
             respect_sections_durations=False, lyrics_text="la la", generation_mode="loop",
-            use_phonetic_names=True)
+            use_phonetic_names=True, seed=5)
     assert cap.body["composition_plan"] == plan
+    assert cap.body["seed"] == 5
     assert cap.body["respect_sections_durations"] is False
     for field in ("prompt", "music_length_ms", "force_instrumental", "lyrics_text",
                   "generation_mode", "use_phonetic_names"):
         assert field not in cap.body
+
+
+def test_music_prompt_request_leaves_out_seed():
+    with Capture() as cap:
+        nodes.ElevenLabsPro_Music().generate(api_key="k", prompt="synthwave", seed=5)
+    assert "seed" not in cap.body
 
 
 def test_music_new_models_and_prompt_params():
@@ -704,3 +711,83 @@ def test_api_requests_only_go_to_official_host():
         utils.api_post("https://evil.example/v1/x", "k", json={})
     with pytest.raises(ValueError, match="ElevenLabs API"):
         utils.api_get("https://api.elevenlabs.io.evil.example/v1/user", "k")
+
+
+# --------- Voice changer v2 and ttv_v4 ---------
+
+V2_CONTROLS = {
+    "pitch_shift_semitones": 3.0, "accent_strength": 0.5, "target_accent": "british",
+    "melody_strength": 0.0, "cadence_strength": 0.4,
+}
+
+
+def _sts_form(model, **kwargs):
+    with Capture() as cap:
+        nodes.ElevenLabsPro_STS().transform(api_key="k", audio=AUDIO, voice_id="vid", model=model, **kwargs)
+    return cap.form
+
+
+@pytest.mark.parametrize("model", ["eleven_multilingual_sts_v2", "eleven_english_sts_v2"])
+def test_sts_v1_sends_no_controls(model):
+    form = _sts_form(model, voice_changer_mode="singing", **V2_CONTROLS)
+    assert list(form) == ["model_id", "voice_settings"]
+    assert form["model_id"] == model
+
+
+def test_sts_v2_is_default_and_sends_nothing_extra():
+    assert utils.STS_MODELS[0] == "eleven_voice_changer_v2"
+    assert nodes.ElevenLabsPro_STS.INPUT_TYPES()["required"]["model"][1]["default"] == "eleven_voice_changer_v2"
+    assert _optional_names(nodes.ElevenLabsPro_STS)[-6:] == [
+        "voice_changer_mode", "pitch_shift_semitones", "accent_strength", "target_accent",
+        "melody_strength", "cadence_strength",
+    ]
+    assert list(_sts_form("eleven_voice_changer_v2")) == ["model_id", "voice_settings"]
+
+
+def test_sts_v2_speech_controls():
+    form = _sts_form("eleven_voice_changer_v2", **V2_CONTROLS)
+    del form["voice_settings"]
+    assert form == {
+        "model_id": "eleven_voice_changer_v2", "accent_strength": "0.5", "target_accent": "british",
+        "melody_strength": "0.0", "cadence_strength": "0.4",
+    }
+
+
+def test_sts_v2_singing_controls():
+    form = _sts_form("eleven_voice_changer_v2", voice_changer_mode="singing", **V2_CONTROLS)
+    del form["voice_settings"]
+    assert form == {
+        "model_id": "eleven_voice_changer_v2", "voice_changer_mode": "singing",
+        "pitch_shift_semitones": "3.0",
+    }
+
+
+def test_eleven_v4_turbo():
+    assert utils.TTS_MODELS[:2] == ["eleven_v4", "eleven_v4_turbo"]
+    utils.validate_text_length("x" * 100000, "eleven_v4_turbo")
+    with pytest.raises(ValueError):
+        utils.validate_text_length("x" * 100001, "eleven_v4_turbo")
+
+
+@pytest.mark.parametrize("given,sent", [(0.0, 2.5), (6.0, 6.0), (40.0, 7.5)])
+def test_voice_design_ttv_v4(given, sent):
+    with Capture(PREVIEWS) as cap:
+        nodes.ElevenLabsPro_VoiceDesign().design(
+            api_key="k", text=LONG_TEXT, voice_description="a warm baritone narrator voice",
+            model="eleven_ttv_v4", loudness=0.2, guidance_scale=given)
+    assert cap.body["model_id"] == "eleven_ttv_v4"
+    assert cap.body["guidance_scale"] == sent
+    assert "loudness" not in cap.body
+
+
+def test_voice_remix_models():
+    assert _optional_names(nodes.ElevenLabsPro_VoiceRemix)[-1] == "model"
+    kwargs = dict(api_key="k", voice_id="v", voice_description="make it older", text=LONG_TEXT,
+                  loudness=-0.5, guidance_scale=4.0)
+    base = {"text": LONG_TEXT, "voice_description": "make it older"}
+    with Capture(PREVIEWS) as cap:
+        nodes.ElevenLabsPro_VoiceRemix().remix(model="eleven_ttv_v3", **kwargs)
+    assert cap.body == {**base, "loudness": -0.5, "guidance_scale": 4.0}
+    with Capture(PREVIEWS) as cap:
+        nodes.ElevenLabsPro_VoiceRemix().remix(model="eleven_ttv_v4", **kwargs)
+    assert cap.body == {**base, "model_id": "eleven_ttv_v4"}

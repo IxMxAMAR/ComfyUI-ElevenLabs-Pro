@@ -1,10 +1,19 @@
 """HTTP retry / backoff tests."""
 import io
+import ssl
 import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from urllib3.exceptions import (
+    ConnectTimeoutError,
+    MaxRetryError,
+    NewConnectionError,
+    ProtocolError,
+    ProxyError,
+    SSLError,
+)
 
 from shared.retry import (
     api_request_with_retry,
@@ -177,3 +186,69 @@ def test_redirect_response_is_an_error_not_a_success():
     with pytest.raises(APIPermanentError, match="redirect"):
         api_request_with_retry("GET", "https://api.example.com/x", session=requester)
     assert requester.request.call_count == 1
+
+
+# --------- POST requests are billed ---------
+
+def _connection_error(reason):
+    return requests.exceptions.ConnectionError(MaxRetryError(None, "/v1/music", reason))
+
+
+def _send(method, *outcomes):
+    """Run one request against the given outcomes; return (attempts, result or error)."""
+    requester = MagicMock()
+    requester.request.side_effect = list(outcomes)
+    with patch("shared.retry.time.sleep"):
+        try:
+            result = api_request_with_retry(method, "http://x", session=requester)
+        except (APITransientError, APIPermanentError) as exc:
+            result = exc
+    return requester.request.call_count, result
+
+
+MAYBE_SENT = [
+    requests.exceptions.ReadTimeout("read timed out"),
+    requests.exceptions.ChunkedEncodingError("cut off"),
+    requests.exceptions.ConnectionError(ProtocolError("Connection aborted.", ConnectionResetError())),
+    requests.exceptions.ConnectionError("unknown"),
+    requests.exceptions.ConnectionError(),
+    _connection_error(OSError("unknown")),
+    _connection_error(ProxyError("Tunnel failed", OSError("502"))),
+]
+NEVER_SENT = [
+    requests.exceptions.ConnectTimeout("connect timed out"),
+    _connection_error(NewConnectionError(None, "refused")),
+    _connection_error(ConnectTimeoutError("timed out")),
+    _connection_error(ProxyError("Unable to connect to proxy", NewConnectionError(None, "refused"))),
+    _connection_error(ProxyError("Unable to connect to proxy", OSError("Tunnel connection failed: 407 Proxy Authentication Required"))),
+    _connection_error(SSLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))),
+]
+
+
+@pytest.mark.parametrize("failure", MAYBE_SENT)
+def test_post_is_not_repeated_when_it_may_have_been_sent(failure):
+    attempts, error = _send("POST", failure, _ok_response())
+    assert attempts == 1
+    assert "may already have been processed and billed" in str(error)
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_post_is_not_repeated_after_a_server_error(status):
+    attempts, error = _send("POST", _err_response(status), _ok_response())
+    assert attempts == 1
+    assert error.status_code == status
+    assert "may already have been processed and billed" in str(error)
+
+
+@pytest.mark.parametrize("failure", NEVER_SENT + [_err_response(429), _err_response(503)])
+def test_post_is_retried_when_it_was_not_processed(failure):
+    attempts, response = _send("POST", failure, _ok_response())
+    assert attempts == 2
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("failure", MAYBE_SENT + NEVER_SENT + [_err_response(s) for s in (429, 500, 502, 503, 504)])
+def test_get_is_always_retried(failure):
+    attempts, response = _send("GET", failure, _ok_response())
+    assert attempts == 2
+    assert response.status_code == 200
